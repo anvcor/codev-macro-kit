@@ -1,0 +1,84 @@
+! ============================================================================
+! UNIFORM_EX_DEF.SEQ
+! 只包含 @UNIFORM_EX 的函数体定义，不含任何 DRO/IF 逻辑。
+! 不要直接 IN 这个文件——请运行 UNIFORMEXDEF.SEQ，由它负责先清理旧定义
+! 再读入这个文件，避免"重复定义"报错。
+!
+! @UNIFORM_EX(type, s1, s2)
+!   和 @UNIFORM_ABR 完全相同的算法（逐面三阶像差贡献 → 平方 → 所有
+!   (面,变焦) 组合求 STDEV → 返回 SQRTF），区别只是"哪些面参与统计"：
+!     1) 只看 S(s1)..S(s2) 范围内的面
+!     2) 跳过两个补偿器元件的面：
+!          ^CMP1_S1..^CMP1_S2   和   ^CMP2_S1..^CMP2_S2
+!        （补偿元件要保留像差"杠杆"才能补偿别的元件，不应一起压平。
+!          某个补偿器不存在时，把它的两个面号都设成 0 即可。）
+!     3) 自动跳过"哑面"（面前后折射率相同，例如光阑面）：这种面的三阶像差
+!        贡献恒为 0，放进去只会把统计值往 0 拉，没有物理意义。
+!   如果筛选后剩下的面不足 2 个，返回 0。
+!
+!   返回 SQRTF(STDEV) 的原因和 @UNIFORM_ABR 一样：调用侧写
+!       @xxx == @UNIFORM_EX(...)
+!       @xxx = 0
+!       WTC w
+!   CODE V 按 WTC 加权时会把残差再平方一次，最终纳入误差函数的量正比于
+!   STDEV 本身。
+!
+!   调用前需要设置的全局变量：
+!     GBL NUM ^ZM_LIST(20) ^ZM_N          ! 参与计算的变焦组态（与 @UNIFORM_ABR 共用）
+!     GBL NUM ^CMP1_S1 ^CMP1_S2 ^CMP2_S1 ^CMP2_S2   ! 两个补偿器的面范围
+!   诊断输出：
+!     GBL NUM ^UX_NUSED     ! 最近一次调用实际参与统计的面数(单个组态)
+! ============================================================================
+
+FCT @UNIFORM_EX(STR ^type, NUM ^s1, NUM ^s2)
+    GBL NUM ^ZM_LIST(20) ^ZM_N
+    GBL NUM ^CMP1_S1 ^CMP1_S2 ^CMP2_S1 ^CMP2_S2
+    GBL NUM ^UX_NUSED
+    NUM ^i ^im ^j ^k ^zm ^val ^sd ^skip ^res
+    NUM ^arr(2000)
+
+    ^k == 0
+    FOR ^j 1 ^ZM_N
+        ^zm == ^ZM_LIST(^j)
+        FOR ^i ^s1 ^s2
+            ^skip == 0
+            ! ---- 补偿器 1 / 2 的面：跳过 ----
+            IF (^i >= ^CMP1_S1) AND (^i <= ^CMP1_S2)
+                ^skip == 1
+            END IF
+            IF (^i >= ^CMP2_S1) AND (^i <= ^CMP2_S2)
+                ^skip == 1
+            END IF
+            ! ---- 哑面(前后折射率相同)：跳过。用带符号的 IND 比较，
+            !      这样空气中的反射镜(符号翻转)不会被误判成哑面 ----
+            ^im == ^i - 1
+            IF (IND S^i Z^zm) = (IND S^im Z^zm)
+                ^skip == 1
+            END IF
+            IF ^skip = 0
+                IF ^type = "SA"
+                    ^val == (SA S^i Z^zm)
+                ELS IF ^type = "TCO"
+                    ^val == (TCO S^i Z^zm)
+                ELS IF ^type = "SAS"
+                    ^val == (SAS S^i Z^zm)
+                ELS IF ^type = "TAS"
+                    ^val == (TAS S^i Z^zm)
+                ELS IF ^type = "PTB"
+                    ^val == (PTB S^i Z^zm)
+                ELS IF ^type = "DST"
+                    ^val == (DST S^i Z^zm)
+                END IF
+                ^k == ^k + 1
+                ^arr(^k) == ^val**2
+            END IF
+        END FOR
+    END FOR
+    ^UX_NUSED == ^k / ^ZM_N
+    IF ^k < 2
+        ^res == 0
+    ELS
+        ^sd == STDEV(^arr, ^k)
+        ^res == SQRTF(^sd)
+    END IF
+END FCT ^res

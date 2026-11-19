@@ -1,0 +1,103 @@
+! ============================================================================
+! SENS_EX_DEF.SEQ
+! 只包含 @SENS_EX 的函数体定义。不要直接 IN 这个文件——请运行 SENSEXDEF.SEQ
+! （先 DRO FCT 再 IN 本文件，避免"重复定义"报错）。
+!
+! @SENS_EX(type, s1, s2)
+!   逐面读取一类 CODE V 内建的敏感度值，做偶次方(^SN_POW)后统计：
+!     type = "SN2" -> (SN2 S^i Z^zm)       通用公差敏感度(0~1)
+!     type = "SNS" -> (SNS S^i Z^zm)       面倾斜敏感度(轴上彗差)，镜头单位/弧度
+!     type = "SNA" -> (SNA S^i F^f Z^zm)   非球面通用敏感度；只对非球面
+!                     (TYP SUR 不是 'SPH'/'CON')，并对所有视场逐一统计
+!   这三个量都不依赖镜头里的公差表和补偿器设置。
+!
+!   统计方式由全局变量控制：
+!     ^SN_MODE = 1  求和     返回 SQRTF( Σ val^POW )
+!                   （等价于官方的"每个面 SNS Sk = 0 ; WTC w"）
+!              = 2  标准差   返回 SQRTF( STDEV(val^POW) )
+!                   （只要求各面"一样大"，不要求都变小；和 @UNIFORM_EX 同一套路）
+!     ^SN_EXCL = 1  跳过两个补偿器的面 (^CMP1_S1..^CMP1_S2, ^CMP2_S1..^CMP2_S2)
+!              = 0  不跳过
+!     ^SN_POW       偶次方指数 2 / 4 / 6（非法值回退为 2）
+!     哑面(前后折射率相同，如光阑)总是跳过。
+!   参与统计的值不足 2 个时返回 0。
+!
+!   调用侧通常写
+!       @xxx == @SENS_EX(...)
+!       @xxx = 0
+!       WTC w
+!   误差函数贡献 = (w * 1000 * 返回值)^2。
+!
+!   调用前需要声明并设置的全局变量：
+!     GBL NUM ^ZM_LIST(20) ^ZM_N                    ! 参与计算的变焦组态
+!     GBL NUM ^SN_POW ^SN_MODE ^SN_EXCL
+!     GBL NUM ^CMP1_S1 ^CMP1_S2 ^CMP2_S1 ^CMP2_S2   ! 两个补偿器的面范围
+!   诊断输出：
+!     GBL NUM ^SX_NUSED     ! 最近一次调用参与统计的值的个数(单个组态)
+! ============================================================================
+
+FCT @SENS_EX(STR ^type, NUM ^s1, NUM ^s2)
+    GBL NUM ^ZM_LIST(20) ^ZM_N ^SN_POW
+    GBL NUM ^CMP1_S1 ^CMP1_S2 ^CMP2_S1 ^CMP2_S2
+    GBL NUM ^SN_MODE ^SN_EXCL ^SX_NUSED
+    NUM ^i ^im ^j ^k ^f ^nf ^zm ^p ^val ^skip ^res ^sd
+    NUM ^arr(20000)
+    STR ^styp
+
+    ^p == ^SN_POW
+    IF (^p <> 2) AND (^p <> 4) AND (^p <> 6)
+        ^p == 2
+    END IF
+
+    ^nf == (NUM F)
+    ^k == 0
+    FOR ^j 1 ^ZM_N
+        ^zm == ^ZM_LIST(^j)
+        FOR ^i ^s1 ^s2
+            ^skip == 0
+            IF ^SN_EXCL = 1
+                IF (^i >= ^CMP1_S1) AND (^i <= ^CMP1_S2)
+                    ^skip == 1
+                END IF
+                IF (^i >= ^CMP2_S1) AND (^i <= ^CMP2_S2)
+                    ^skip == 1
+                END IF
+            END IF
+            ! 哑面：用带符号的 IND 比较，空气中的反射镜(符号翻转)不会被误判
+            ^im == ^i - 1
+            IF (IND S^i Z^zm) = (IND S^im Z^zm)
+                ^skip == 1
+            END IF
+            IF ^skip = 0
+                IF ^type = "SN2"
+                    ^val == (SN2 S^i Z^zm)
+                    ^k == ^k + 1
+                    ^arr(^k) == ^val ** ^p
+                ELS IF ^type = "SNS"
+                    ^val == (SNS S^i Z^zm)
+                    ^k == ^k + 1
+                    ^arr(^k) == ^val ** ^p
+                ELS IF ^type = "SNA"
+                    ^styp == (TYP SUR S^i)
+                    IF (^styp <> "SPH") AND (^styp <> "CON")
+                        FOR ^f 1 ^nf
+                            ^val == (SNA S^i F^f Z^zm)
+                            ^k == ^k + 1
+                            ^arr(^k) == ^val ** ^p
+                        END FOR
+                    END IF
+                END IF
+            END IF
+        END FOR
+    END FOR
+    ^SX_NUSED == ^k / ^ZM_N
+    ^res == 0
+    IF ^k >= 2
+        IF ^SN_MODE = 2
+            ^sd == STDEV(^arr, ^k)
+            ^res == SQRTF(^sd)
+        ELS
+            ^res == SQRTF(SUMF(^arr, ^k))
+        END IF
+    END IF
+END FCT ^res

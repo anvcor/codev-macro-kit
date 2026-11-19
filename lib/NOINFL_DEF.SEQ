@@ -1,0 +1,96 @@
+! ============================================================================
+! NOINFL_DEF.SEQ
+! 只包含 @NOINFL 的函数体定义。不要直接 IN 这个文件——请运行 NOINFLDEF.SEQ
+! （先 DRO FCT 再 IN 本文件，避免"重复定义"报错）。
+!
+! @NOINFL(s, zm, soft)
+!   非球面"不反曲"判据：在面 s、变焦组态 zm 上，沿 Y 方向取 ^NI_NZ 个环带
+!       y_j = j / ^NI_NZ * (MAP Ss Zzm) * ^NI_YF      j = 1 .. ^NI_NZ
+!   用 SDERIVF 求子午截线的二阶导 d2z/dy2，除以顶点曲率 c = (CUY Ss Zzm)，
+!   取所有环带里最小的比值 vmin = min (d2z/dy2) / c。
+!
+!   含义：
+!     d2z/dy2 的符号 = 截线局部曲率的符号。顶点处 d2z/dy2 = c，比值 = 1。
+!       比值 > 0  ：该环带的局部曲率和顶点 R 同向（不反曲）
+!       比值 = 0  ：该环带局部变平
+!       比值 < 0  ：曲率反向 = 反曲点在口径内（海鸥翼）
+!     d2z/dy2 同号时 dz/dy 也不会变号，所以这一项同时保证面形不"回头"。
+!     球面的比值 >= 1（越往边缘越弯），所以本判据对球面恒满足，只对非球面有意义。
+!
+!   返回值：
+!     soft = 0（硬约束）：返回 vmin。主宏写
+!         @NOINF_1 == @NOINFL(^AS_SURF(1), 1, 0)
+!         @NOINF_1 > ^NI_MIN
+!     soft = 1（软约束）：返回 MIN(0, vmin - ^NI_MIN)，满足时为 0，主宏写
+!         @NOINF_1 == @NOINFL(^AS_SURF(1), 1, 1)
+!         @NOINF_1 = 0
+!         WTC ^NI_WT
+!       起点镜头已经有反曲时用软约束：硬约束会让第一轮跳得太大、光线追不过去
+!       （11.5 实测：中一 34/1.45 重建镜头 S17/S28 起点反曲，硬约束 1 轮 S16 R 72→129 并 RAY MISS）。
+!     不论哪种，vmin 都写进 ^NI_VMIN，比值最小处的 y 写进 ^NI_YMIN（打印诊断用）。
+!
+!   SDERIVF 在函数内部调用、结果是返回值，所以不需要 DSP，也不会有
+!   "多个约束共用一个输出数组互相覆盖"的问题（每次调用用自己的局部数组）。
+!
+!   特殊情况：
+!     - 顶点为平面 (|c| < 1E-10)：没有"R 的方向"可比，vmin 取 1（不约束）。
+!       主宏在识别非球面时就把这种面跳过并打印出来。
+!     - SDERIVF 失败或某个量无定义（返回 999）：该环带跳过。
+!     - 所有环带都失败：vmin 取 1。
+!
+!   调用前需要声明并设置的全局变量：
+!     GBL NUM ^NI_NZ      ! 每个面检查的环带数（<1 时按 10）
+!     GBL NUM ^NI_YF      ! 检查到 MAP 的多少倍（1.0 = 通光口径边缘）
+!     GBL NUM ^NI_MIN     ! 比值下限（软约束时用）
+!   诊断输出：
+!     GBL NUM ^NI_VMIN    ! 最近一次调用的 vmin
+!     GBL NUM ^NI_YMIN    ! 最近一次调用里比值最小的那个环带的 y（镜头单位）
+!
+!   CODE V 11.5 实测可用（2026-11-19，和 Python 按非球面公式独立计算一致到 1e-5）。
+! ============================================================================
+
+FCT @NOINFL(NUM ^s, NUM ^zm, NUM ^soft)
+    GBL NUM ^NI_NZ ^NI_YF ^NI_MIN ^NI_VMIN ^NI_YMIN
+    NUM ^j ^nz ^y ^ymax ^c ^r ^d2 ^v ^vmin ^ymin ^res
+    NUM ^out(6)
+
+    ^vmin == 1E10
+    ^ymin == 0
+    ^nz == ^NI_NZ
+    IF ^nz < 1
+        ^nz == 10
+    END IF
+
+    ^c == (CUY S^s Z^zm)
+    IF ABSF(^c) > 1E-10
+        ^ymax == (MAP S^s Z^zm) * ^NI_YF
+        FOR ^j 1 ^nz
+            ^y == ^ymax * ^j / ^nz
+            ^r == SDERIVF(^s, ^zm, 0, ^y, ^out)
+            IF ^r = 0
+                ^d2 == ^out(5)
+                IF ABSF(^d2 - 999) > 1E-6
+                    ^v == ^d2 / ^c
+                    IF ^v < ^vmin
+                        ^vmin == ^v
+                        ^ymin == ^y
+                    END IF
+                END IF
+            END IF
+        END FOR
+    END IF
+
+    IF ^vmin > 1E9
+        ^vmin == 1
+    END IF
+    ^NI_VMIN == ^vmin
+    ^NI_YMIN == ^ymin
+
+    ^res == ^vmin
+    IF ^soft = 1
+        ^res == ^vmin - ^NI_MIN
+        IF ^res > 0
+            ^res == 0
+        END IF
+    END IF
+END FCT ^res

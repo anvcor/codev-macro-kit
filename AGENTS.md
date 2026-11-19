@@ -1,0 +1,101 @@
+# AGENTS.md — codev-macro-kit 开发约定
+
+给接手开发的 AI 助手（Claude Code / Codex 等）。先读完再动手。
+
+## 这是什么
+
+静态网页（GitHub Pages，无构建步骤、纯 ES module），为 CODE V 镜头设计项目一键生成项目文件夹：
+
+```
+<项目名>/                     ← 只能 ASCII（CODE V 对中文/空格路径处理不好）
+  <项目名>_opt_v<N>.seq       优化宏（版本号递增，旧版本不覆盖）
+  set_tol.seq                 公差宏
+  *DEF.SEQ / *_DEF.SEQ        函数库（宏用相对路径 IN，必须同目录）
+  project.json                全部生成参数（拖回网页可继续编辑、升级）
+  README.md AGENTS.md CLAUDE.md
+```
+
+默认内容 = 用户 E11 骨架（三阶均匀化 + SNS 标准差 + 不反曲 + SNA 上限 + CRA），各项可开关。
+
+## 目录
+
+| 路径 | 内容 |
+|---|---|
+| `index.html` `css/` `js/app.js` `js/ui/` | 网页界面（只负责表单、预览、写文件；不含任何 CODE V 知识） |
+| `js/core/generator.js` | `build(config, libs)` → 全部文件；`resolve()` 处理默认值 / alwaysOn / requires |
+| `js/core/lint.js` | 生成后的静态检查（模仿 CODE V 编译期报错） |
+| `js/core/docs.js` | 项目里的 README / AGENTS / CLAUDE 模板 |
+| `js/core/presets.js` | 预设（E11 默认 / 纯 SNS / 专利还原） |
+| `js/core/seq.js` | 小工具（CRLF、数字格式、声明解析） |
+| `js/modules/*.js` | **一个功能一个模块**；`index.js` 里的数组顺序 = 宏里的代码顺序 |
+| `lib/*.SEQ` | CODE V 函数库原文件，原样拷进项目 |
+| `tests/run.mjs` `tests/cases.mjs` | 生成 + 静态检查 + 期望文本；输出到 `tests/out/<用例>/` |
+| `tools/cv_check.py` | 用 CODE V（COM）把生成的宏在副本上跑 1 个循环，查加载/语法错误 |
+
+## 模块契约（加功能 = 加一个模块文件，界面自动出现，不用改 UI 代码）
+
+```js
+export default {
+  id: 'xxx',                 // 唯一，小写；宏里的分块标记 "! ---- [xxx] 标题 ----"
+  title: '中文标题', summary: '一句话说明', version: '1.0.0',
+  category: 'project'|'constraints'|'shape'|'desens'|'control'|'post'|'custom'|'tol',
+  alwaysOn: true | defaultOn: true/false | auto: true,   // auto = 只在被别的模块 requires 时打开
+  requires: ['desens_common'] | (p, cfg) => [...],      // 依赖的模块，自动打开
+  libs: ['XXXDEF.SEQ', 'XXX_DEF.SEQ'] | (p, ctx) => [...],  // 要拷进项目的 lib 文件
+  params: [ { key, label, type, default, help, step, options, columns, showIf, fills } ],
+  tools: [ { id, label, input: 'text', prompt, run(text, p) => newP } ],  // 可选：按钮 + 粘贴框
+  describe(p, ctx) { return '文件头里的一行说明'; },      // 可选
+  emit(p, ctx) {
+    return {
+      decl: ['GBL NUM ^A ^B(20)', 'LCL NUM ^i'],  // 生成器合并去重，统一放最前
+      settings: [...], pre: [...], aut: [...], control: [...], post: [...],  // 各区的行
+      files: { 'set_tol.seq': [...行] },          // 额外文件（可选）
+    };
+  },
+};
+```
+
+- `type`：`number` `text` `bool` `select` `multi` `table`（columns 同样的类型）`code`。
+- `showIf: { 另一个key: 值 | [值...] }`；`fills`（select 上）：选中时把一组值填进别的参数。
+- `ctx`：`ctx.cv`（'2026' | '11.5'）、`ctx.zoom` / `ctx.Z`（优化组态，'Z1'）、`ctx.p(id)` 读别的模块参数、
+  `ctx.on(id)`、`ctx.warn(msg)` / `ctx.error(msg)`。
+- 宏 5 个区的顺序固定：声明 → 设置 → AUT 之前 → AUT（约束 + 控制）→ GO 之后。
+- 函数库沿用用户的套路：入口 `XXXDEF.SEQ` 只有 `DRO FCT XXX` + `IN XXX_DEF`，定义放 `XXX_DEF.SEQ`
+  （FCT 是预编译的、DRO 是运行时的，不能写在一个文件里）。
+
+## 写 CODE V 宏的硬规矩
+
+1. 声明（LCL/GBL）必须在任何可执行语句之前 —— 模块只往 `decl` 里放，生成器会统一提到最前。
+2. 用户定义约束 `@X == …` 里只能用 GBL 变量。`@X = 0` 不带 WTC 是硬等式；贡献 = (WTC×1000×值)²。
+3. 不写死 F10 / W3 / 面号上限：用 `F^FMAX` `W^WREF`（lens 模块从镜头读）和 `(NUM S) - 1`。
+4. 面号能自动判断的就自动判断（例：非球面用 `TYP SUR` 识别，见 `aspheres.js`）——用户明确要求过不手填符号/边界。
+5. 目标 11.5 时不能出现：`IND … ABS`、AUT 的 `SNA` 约束和 `(SNA …)`、`DOR`、`GDP`（lint 会报错）。
+6. 文件 UTF-8 无 BOM、CRLF；文件名 ASCII。`WRI` 里尽量用英文（11.5 对中文输出未验证）。
+7. 用户自己跑优化：工具只生成宏，不写批量优化/扫描脚本。`cv_check.py` 只跑 1 个循环做加载检查。
+
+## 用户的设计经验（来自 AF2 / 35LAB 等项目，改默认值前要和用户确认）
+
+- 降敏：三阶均匀化 SA/TCO/TAS（0.0007~0.0012）+ SNS **标准差**（0.035~0.06）一起用；
+  SN2、SNS 求和会让胶合组厚度公差变敏感，默认不用。均匀化/SNS 都不依赖镜头里的公差表。
+- 不反曲 = 口径内局部曲率和顶点 R 同向（`@NOINFL`：(d²z/dy²)/c 最小值 > 0）。
+  **不要**用官方例子的「边缘 d²z/dy² = 0」（会把面掰平）。起点已反曲的面用软约束（模块默认"自动"）。
+- CRA：R1 是过光阑中心的光线；上下渐晕不对称时 Zemax 主光线 = 渐晕后光瞳中心 R6 ((VLX-VUX)/2, (VLY-VUY)/2)。
+- 专利还原：只优化 INF；球面 R ±5%，非球面 R 同号 |R| 30~500；交给用户手动修正，不要自动一直优化。
+
+## 怎么验证
+
+```bash
+node tests/run.mjs                       # 必须"全部通过"；Node: E:\claude_cache\node\node-v24.22.2-win-x64\node.exe
+python tools/cv_check.py --project tests/out/e11_cv115 --macro T35F14_opt_v1.seq --lens <带非球面的镜头 .seq>
+```
+
+- 加模块时在 `tests/cases.mjs` 加用例（`expect` 写宏里应有/不应有的文字）。
+- 改了会进宏的代码，用 `cv_check.py` 在 CODE V 里跑一遍（只跑 1 轮，用副本）。RAY ERROR 多半是测试镜头 +
+  全曲率变量 + 1 轮大步长造成的，先用不带该模块的同一宏做对照，再判断是不是模块的问题。
+- 界面：`.claude/launch.json` 起本地静态服务（ES module 不能从 file:// 加载），在浏览器里点一遍。
+
+## 不要做
+
+- 不要 commit / push，除非用户明确要求。
+- 不要改 `lib/` 里用户原有的函数（UNIFORM_EX / SENS_EX）的算法；要改先写新函数、新模块。
+- 不要往界面代码里写 CODE V 知识（命令、面号规则）——放进模块。
