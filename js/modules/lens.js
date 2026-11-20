@@ -11,7 +11,7 @@ export default {
       key: 'cv', label: '目标 CODE V 版本', type: 'select', default: '2026',
       options: [
         { value: '2026', label: 'CODE V 2026' },
-        { value: '11.5', label: 'CODE V 11.5（不用 SNA 约束、IND…ABS、DOR、GDP）' },
+        { value: '11.5', label: 'CODE V 11.5（不写 SNA 上限、IND…ABS、DOR、GDP）' },
       ],
       help: '选 11.5 时，只有 2026 才支持的写法会被关掉或报错提示。',
     },

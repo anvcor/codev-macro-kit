@@ -76,7 +76,7 @@ export function projectAgents(info) {
 - 输出数组型函数（SDERIVF、MTF_1FLD）直接在 UDC 里用时要 \`DSP\` 驱动、且每个约束用自己的 GBL 数组；
   封装进 FCT 里返回值就不需要（\`@NOINFL\` 就是这样）。
 - 不要写死 F10 / W3 / 面号上限：用 \`F^FMAX\`、\`W^WREF\`、\`(NUM S)-1\`。
-- CODE V 11.5 没有：\`IND … ABS\`、AUT 里的 \`SNA\` 约束和 \`(SNA …)\` 数据库项、\`DOR\`、\`GDP\`。2026 版的 .len 11.5 打不开。
+- CODE V 11.5 没有 \`IND … ABS\`、\`DOR\`、\`GDP\`（编译期报错）；AUT 里的 \`SNA\` 约束能识别但算不出（-9999 → Invalid data 中止），宏里已按 \`(CVV)\` 自动跳过。2026 版的 .len 11.5 打不开。
 - 用户的经验：SNS 用"标准差"统计（\`@SENS_EX\`，权重 0.035~0.06）；SN2 和 SNS 求和会让胶合组厚度公差变敏感。
 - 不反曲 = 口径内局部曲率和顶点 R 同向（\`@NOINFL\`：(d²z/dy²)/c > 0）。不要把边缘 d²z/dy² 约束成 0（会把面掰平）。
 

@@ -97,7 +97,7 @@ export function lintSeq(text, opts = {}) {
     // 11.5 兼容
     if (opts.cv === '11.5') {
       if (/\bIND\s+S\S*(\s+Z\S+)?(\s+W\S+)?\s+ABS\b/i.test(body)) errors.push(`${where(i)}：IND … ABS 是 2026 才有的写法，11.5 会整个宏编译失败`);
-      if (/^SNA\s+S/i.test(t) || /\(SNA\s+S/i.test(body)) errors.push(`${where(i)}：11.5 没有 SNA 约束 / 数据库项`);
+      if (/^SNA\s+S/i.test(t) || /\(SNA\s+S/i.test(body)) errors.push(`${where(i)}：11.5 能识别 SNA 但算不出（值 -9999），AUT 求导时 Invalid data 中止`);
       if (/^(DOR|GDP)\b/i.test(t)) errors.push(`${where(i)}：${w0} 是 2026 才有的命令`);
     }
   });

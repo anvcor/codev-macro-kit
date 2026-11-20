@@ -9,7 +9,7 @@ export const CASES = [
       ['@SENS_EX("SNS", ^UNI_S1, ^UNI_S2)', true],
       ['AOI R1 SI W^WREF F^FMAX Z1 < ^CRA_MAX', true],
       ['@NOINF_1 == @NOINFL(^AS_SURF(1), 1, 0)', true],
-      ['SNA S^sna_s < ^SNA_MAX', true],
+      ['SNA S^sna_s < ^SNA_MAX', true], ['IF ^sna_ok = 1', true],
       ['^UNI_S2 == (NUM S) - 1', true],
       ['F10', false],
       [' ABS)', false],
