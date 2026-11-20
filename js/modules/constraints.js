@@ -21,10 +21,10 @@ export const GROUPS = [
   {
     key: 'thick', label: '中心厚 / 边厚 / 间隔',
     default: [
-      { on: true, text: 'ET SS > 1.5', note: '光阑前后' },
-      { on: true, text: 'ET SS-1 > 1.5', note: '' },
-      { on: true, text: 'CT SS-1 > 1', note: '' },
-      { on: true, text: 'CT SS > 1', note: '' },
+      { on: true, text: 'ET SS > 1.4', note: '光阑前后' },
+      { on: true, text: 'ET SS-1 > 1.4', note: '' },
+      { on: true, text: 'CT SS-1 > 2.5', note: '' },
+      { on: true, text: 'CT SS > 2.5', note: '' },
     ],
   },
   {

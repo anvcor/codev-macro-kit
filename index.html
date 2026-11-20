@@ -6,6 +6,7 @@
   <title>CODE V 优化宏项目生成器</title>
   <meta name="description" content="为 CODE V 镜头设计项目生成优化宏、公差宏、函数库和 project.json">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%231f5fbf'/%3E%3Cpath d='M9 7c-4 5-4 13 0 18M23 7c4 5 4 13 0 18' stroke='white' stroke-width='3' fill='none'/%3E%3C/svg%3E">
+  <script src="js/theme.js"></script>
   <link rel="stylesheet" href="css/style.css">
   <!-- zip 打包（全局变量 JSZip） -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" defer></script>
@@ -29,6 +30,7 @@
       </div>
       <button type="button" id="btnWrite" class="primary" title="写入项目文件夹（Ctrl+S）">写入文件夹</button>
       <button type="button" id="btnZip" title="把整个项目文件夹打包成 zip 下载">下载 zip</button>
+      <button type="button" id="btnTheme">主题：自动</button>
     </nav>
     <div class="status" id="status"></div>
   </header>

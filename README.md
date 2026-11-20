@@ -7,6 +7,8 @@
 
 **在线使用：https://anvcor.github.io/codev-macro-kit/** （写入文件夹需要 Chrome / Edge；其他浏览器用下载 zip）
 
+右上角「主题」按钮切换 自动（跟随系统）/ 浅色 / 深色，选择会记住。
+
 ## 生成的项目文件夹
 
 ```
