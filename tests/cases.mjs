@@ -11,6 +11,8 @@ export const CASES = [
       ['@NOINF_1 == @NOINFL(^AS_SURF(1), 1, 0)', true],
       ['SNA S^sna_s < ^SNA_MAX', true], ['IF ^sna_ok = 1', true],
       ['^UNI_S2 == (NUM S) - 1', true],
+      ['^ZM_N == 1\r\n^ZM_LIST(1) == 1', true],
+      ['FOR ^zi 1 (NUM Z)', false],
       ['F10', false],
       [' ABS)', false],
     ],
@@ -99,6 +101,13 @@ export const CASES = [
       ] } },
     },
     expect: [['RDY S7 < -39.2343', true], ['RDY S7 > -43.3643', true], ['RDY S17 < -30', true], ['EFT TA', true], ['@SENS_EX', false]],
+  },
+  {
+    id: 'desens_two_zooms',
+    preset: 'e11',
+    project: { name: 'TZOOM' },
+    modules: { desens_common: { p: { zooms: '1 2' } } },
+    expect: [['^ZM_N == 2', true], ['^ZM_LIST(2) == 2', true]],
   },
   {
     id: 'bad_name',
