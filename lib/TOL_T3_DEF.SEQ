@@ -1,0 +1,391 @@
+! ============================================================================
+! TOL_T3_DEF.SEQ
+! 只包含 @TOL_T3 的函数体定义。不要直接 IN 这个文件——请运行 TOLT3DEF.SEQ
+! （先 DRO FCT 再 IN 本文件，避免"重复定义"报错）。
+!
+! @TOL_T3(mode)   元件公差敏感度的纯三阶版本
+!                 （元件偏心 / 元件倾斜 / 单面楔角 / 胶合滚动 / 厚度）
+!
+!   只用近轴光线和三阶(赛德尔)像差系数，不追迹实光线。算的是每条公差引起的 RMS 波前变化里
+!   的三阶部分。偏心这四类的做法就是特開平11-30746 / 30747 的偏心像差系数（松居理论），
+!   推广到每一个元件、四类公差，并换算成 RMS 波前(波数)，所以各元件、各类可以直接加在一起。
+!   厚度不在专利里，用的是同一套三阶像差系数（多一组光瞳像差的和）。
+!
+!   理论（符号：h u 轴上边缘光线，hb ub 主光线，A = n(hc+u)，Ab = n(hb c+ub)，Ψ 拉格朗日不变量）
+!   一、偏心 / 倾斜 / 楔角 / 滚动
+!     元件被扰动后，从轴上物点出发的"基准光线"在元件里被偏折。对范围内的每个面 j：
+!       顶点横移 dv = E + β (z_j - z_枢轴)，  球心横移折合成 g = c_j dv + β
+!       基准光线  As = n us + n (hs c_j - g)       (hs us = 基准光线的高度和角度)
+!       轴上彗差        S2* += -A  As h Δ(u/n) + ε h³    (hs - dv)
+!       线性像散        S3~ += -Ab As h Δ(u/n) + ε h² hb (hs - dv)
+!       线性佩兹瓦尔    S4~ += -Ψ Δ(1/n) [n us h c - n u (hs c - g)]
+!     出了元件以后基准光线 = a·边缘光线 + b·主光线，其余面的贡献就是它们的赛德尔和：
+!       ^T3_FORM = 1   S2* -= a·ΣI + b·ΣII ,  S3~ -= a·ΣII + b·ΣIII ,  S4~ -= b·ΣIV   (Σ 取物侧到本元件)
+!       ^T3_FORM = 2   S2* += a·ΣI + b·ΣII ,  S3~ += a·ΣII + b·ΣIII ,  S4~ += b·ΣIV   (Σ 取本元件之后，像侧)
+!     形式 2 就是专利式 (11A)/(13A) 的四项式；形式 1 是实光线一阶公式(@TOL_RF 的核)的三阶极限。
+!     两者只差 (a, b) × 全系统的三阶和，全系统三阶和为零时完全相同。
+!     波前  dW = ½ S2* ρ³cosφ + S3~ H ρ²cos²φ + ½ (S3~ + S4~) H ρ²   (H = 归一化视场)
+!     方差  Y 向 = (½S2*)²/72 + H² [ (S3~ + ½S4~)²/12 + S3~²/24 ]
+!           X 向 = (½S2*)²/72 + H² · S3~²/24
+!   二、厚度（面 k 之后的厚度改变 δ，后面的面和像面一起移动）
+!     实光线公式是 dW = δ n_k N_k（N = 光线在该空间里沿轴的方向余弦）。它的四次项
+!       F_k = (n/Ψ) (XI - XP) + ⅜ n (ρu + H ub)⁴         (n u ub 取面 k 之后的空间)
+!     XI 由第 1..k 面的像差和 ΣI..ΣIV 组成，XP 由同样这些面的光瞳像差和组成(边缘光线和主光线对调)。
+!     按 ρ⁴ 、ρ²(ρ·H) 、(ρ·H)² 、ρ²H² 四个系数分别是
+!       f1 = (n/Ψ) ½ (u ub ΣI - u² P5) + ⅜ n u⁴
+!       f2 = (n/Ψ) [ 3/2 u ub ΣII + ½ ub² ΣI - u² (3/2 P3 + ½ ΣIV) - ½ u ub P5 ] + 3/2 n u³ ub
+!       f3 = (n/Ψ) [ u ub ΣIII + ub² ΣII - u² P2 - u ub P3 ] + 3/2 n u² ub²
+!       f4 = (n/Ψ) ½ [ u ub (ΣIII + ΣIV) + ub² ΣII - u² P2 - u ub (P3 + ΣIV) ] + ¾ n u² ub²
+!       P2 = Σ[-Ab A hb Δ(ub/n) + ε hb³ h]   P3 = Σ[-A² hb Δ(ub/n) + ε hb² h²]
+!       P5 = Σ[-A³ hb Δ(1/n²) + h A (2 hb A - h Ab) c Δ(1/n) + ε hb h³]
+!     调焦：二次项(离焦)由调焦用的那个厚度抵消，四次项相应地减掉 g0·F_调焦，g0 = n_k u_k² / (n u²)_调焦；
+!     剩下的 r = δ (F_k - g0 F_调焦) 再让所有视场共用一个离焦量取最小。
+!     调焦默认用像面；^TF_FOCS = c 时用 Sc 的厚度(对应 TOR 的 CMP DLT Sc)，Sc 那一条恒为 0、不进统计。
+!     方差 = [M11 r1² + 2 M12 r1 β + M22 β²]/3 + r1² K9/180 + r2² K7/72 + r3² K5/24 ，β = r3/4 + r4/2
+!     (M、K 是视场平均，由 TOL_T3_SETUP 算好)。
+!
+!   返回值：对每一类公差把各条目的 RS² 做统计
+!     ^TF_MODE = 1 求和 Σ RS² ， = 2 标准差 STDEV(RS²)；返回 SQRTF( Σ_类 ^TF_W(类)² · 统计量 )
+!   调用侧   @TOLT3 == @TOL_T3(0) ; @TOLT3 = 0 ; WTC w     贡献 = (w * 1000 * 返回值)^2
+!   mode：0 = 只算返回值(优化时用，最快)；非 0 = 同时填逐条的诊断数组(TOL_T3_REPORT 用)。返回值相同。
+!
+!   核对(2026-11-28；镜头 A、B 是两只带非球面的大光圈定焦镜头)：
+!     公式本身：把镜头 A 的孔径和视场缩小(高阶像差可以忽略)，逐条和实光线函数 @TOL_RF 比。
+!       偏心 / 倾斜 / 楔角 / 滚动：缩到 1/20，Y 向和 X 向共 56 个数，差别在 0.6% 以内(形式 1)；
+!         在 CODE V 里真的把元件偏心 0.03、用 ZFRCOEF 取泽尼克系数，结果也一致。
+!       厚度：缩到 1/50，14 条的差别在 0.6% 以内；按 S10 的厚度调焦时(1/20)在 1.3% 以内。
+!     全孔径下和 TOR 的逐条相关(TOR 用各自的公差宏原样，AS_BUILT_ABC 二次项)：
+!       镜头 A          偏心四类 0.974(形式 1) / 0.981(形式 2)，合计 0.76 倍；厚度 0.963，合计 1.02 倍
+!       镜头 B          偏心 0.983  倾斜 0.85  滚动 0.98，合计 0.59 倍；厚度(CMP DLT S11) 0.995，合计 1.08 倍
+!       (三阶只是真实敏感度的一部分；单面楔角一类对得最差。)
+!     作为惩罚项(镜头 B 的副本，60 轮，只为看趋势；TOR 公差合计 / 其中厚度类 / 名义 RMS)：
+!       不加任何降敏             1.107 / 0.336 / 0.410
+!       偏心四类，权重 0.004     0.919 / 0.288 / 0.415      0.008：0.787 / 0.251 / 0.454
+!       再加上厚度，权重 0.004   0.896 / 0.238 / 0.420      0.008：0.809 / 0.213 / 0.501
+!   速度(2026-11-28 晚，精简后)：命令行下一次 0.57 毫秒(镜头 A，43 条) / 0.89 毫秒(镜头 B，67 条)，原来是 1.6 / 3.1 毫秒。
+!         原来的大头是每条楔角读一次 (MAP Sk)，现在由 TOL_T3_SETUP 一次换算好。
+!         AUT 里：镜头 B 的副本 50 轮，不加这一项 23.6 秒，加上 23.8 秒(机器空闲时各测 2 次的中位数)，分不出差别。
+!
+!   条目表和视场平均由 TOL_T3_SETUP 生成（元件自动识别），见该文件头。
+!   诊断输出：^TF_RS ^TF_RSY ^TF_RSX ^TF_CLS ^TF_RSS ^TF_TOT，另有 ^T3_CM(k) = 第 k 条的彗差部分。
+!   数组上限：像面号 <= 60，条目 <= 150。只适用于共轴折射系统，只用参考波长。
+! ============================================================================
+
+FCT @TOL_T3(NUM ^mode)
+    GBL NUM ^TF_NP ^TF_KIND(150) ^TF_SA(150) ^TF_SB(150) ^TF_VAL(150)
+    GBL NUM ^TF_RS(150) ^TF_RSY(150) ^TF_RSX(150) ^TF_CLS(5) ^TF_RSS(5) ^TF_TOT
+    GBL NUM ^TF_S1 ^TF_S2
+    GBL NUM ^TF_W(5) ^TF_MODE ^TF_XFOC
+    GBL NUM ^ZM_LIST(20) ^ZM_N
+    GBL NUM ^T3_ASP(62) ^T3_H2 ^T3_CF ^T3_FORM ^T3_CM(150)
+    GBL NUM ^T3_M11 ^T3_M12 ^T3_M22 ^T3_K9 ^T3_K7 ^T3_K5
+    NUM ^vy(150) ^vx(150) ^vc(150) ^vt(150) ^arr(150) ^cs(5)
+    NUM ^cv(62) ^nb(62) ^na(62) ^ubf(62) ^um(62) ^uc(62) ^hm(62) ^hc(62) ^th(62) ^zv(62)
+    NUM ^aa(62) ^ab(62) ^du(62) ^dn(62) ^ep(62) ^p1(62) ^p2(62) ^p3(62) ^p4(62)
+    NUM ^e1(62) ^e2(62) ^e3(62) ^e4(62) ^gd(62)
+    NUM ^p ^j ^k ^zi ^z ^nl ^np ^jm ^rw ^il ^wz ^nth ^kf ^kc
+    NUM ^c ^n ^h ^u ^hb ^ub ^npv ^up ^ucp ^a ^b ^d ^e ^g ^t ^k4 ^psi ^zz
+    NUM ^q1 ^q2 ^q3 ^q4 ^t1 ^t2 ^t3 ^t4 ^w2 ^w3 ^w5 ^dub ^d2 ^uu ^uv ^vv
+    NUM ^lo ^hi ^ee ^be ^zp ^hs ^he ^nus ^us ^dv ^w ^as ^x ^s2 ^s3 ^s4 ^cm ^f2
+    NUM ^g0 ^r1 ^r2 ^r3 ^r4 ^bt ^cf ^dg
+    NUM ^nn ^st ^rss ^tot ^res
+
+    ^nl == (NUM S) - 1
+    ^np == ^TF_NP
+    ^rw == (REF)
+    ^il == 1.0E6 / (WL W^rw)
+    ^wz == 1 / ^ZM_N
+    ! ^mode = 0：优化时用，只算返回值；^mode <> 0：同时填逐条的诊断数组(报告用)
+    ^dg == 0
+    IF ^mode <> 0
+        ^dg == 1
+    END IF
+    ^f2 == ^T3_H2 * ^il * ^il
+    ^cf == ^T3_CF * ^il * ^il / 288
+    ^nth == 0
+    FOR ^p 1 ^np
+        ^vt(^p) == 0
+        IF ^dg = 1
+            ^vy(^p) == 0
+            ^vx(^p) == 0
+            ^vc(^p) == 0
+        END IF
+        IF ^TF_KIND(^p) = 5
+            ^nth == ^nth + 1
+        END IF
+    END FOR
+    ! 厚度类调焦用的面：0 = 像面
+    ^kf == ^TF_XFOC
+    IF (^kf < 1) OR (^kf > ^TF_S2)
+        ^kf == 0
+    END IF
+    ! 要算到哪个面：形式 1 只用到物侧到本元件的和；形式 2 或者厚度用像面调焦时要算到最后一个面
+    ^jm == ^TF_S2
+    IF ^T3_FORM = 2
+        ^jm == ^nl
+    END IF
+    IF (^nth > 0) AND (^kf = 0)
+        ^jm == ^nl
+    END IF
+
+    ! ============================ 逐组态 ============================
+    FOR ^zi 1 ^ZM_N
+        ^z == ^ZM_LIST(^zi)
+
+        ! ---- 近轴数据和各面的赛德尔系数，q1..q4 是从第 1 面累加到当前面的和 ----
+        ^npv == (IND S0 Z^z)
+        ^up == (UMY S0 Z^z)
+        ^ucp == (UCY S0 Z^z)
+        ^zz == 0
+        ^q1 == 0
+        ^q2 == 0
+        ^q3 == 0
+        ^q4 == 0
+        ^w2 == 0
+        ^w3 == 0
+        ^w5 == 0
+        ^psi == 1
+        FOR ^j 1 ^jm
+            ^c == (CUY S^j Z^z)
+            ^n == (IND S^j Z^z)
+            ^h == (HMY S^j Z^z)
+            ^u == (UMY S^j Z^z)
+            ^hb == (HCY S^j Z^z)
+            ^ub == (UCY S^j Z^z)
+            ^a == ^npv * (^h * ^c + ^up)
+            ^b == ^npv * (^hb * ^c + ^ucp)
+            ^d == ^u / ^n - ^up / ^npv
+            ^e == 1 / ^n - 1 / ^npv
+            ^g == 0
+            IF ^T3_ASP(^j) > 0
+                ^k4 == (K S^j) * ^c * ^c * ^c / 8
+                IF ^T3_ASP(^j) = 2
+                    ^k4 == ^k4 + (A S^j)
+                END IF
+                ^g == 8 * ^k4 * (^n - ^npv)
+            END IF
+            IF ^j = 1
+                ^psi == ^n * (^ub * ^h - ^u * ^hb)
+            END IF
+            ^t == ^a * ^h * ^d
+            ^x == ^g * ^h * ^h
+            ^q1 == ^q1 - ^a * ^t + ^x * ^h * ^h
+            ^q2 == ^q2 - ^b * ^t + ^x * ^h * ^hb
+            ^q3 == ^q3 - ^b * ^b * ^h * ^d + ^x * ^hb * ^hb
+            ^q4 == ^q4 - ^psi * ^psi * ^c * ^e
+            IF ^nth > 0
+                ! 光瞳像差的和(边缘光线和主光线对调)，以及这个空间里 n N 的四次项系数
+                ^dub == ^ub / ^n - ^ucp / ^npv
+                ^d2 == 1 / (^n * ^n) - 1 / (^npv * ^npv)
+                ^w2 == ^w2 - ^b * ^a * ^hb * ^dub + ^g * ^hb * ^hb * ^hb * ^h
+                ^w3 == ^w3 - ^a * ^a * ^hb * ^dub + ^x * ^hb * ^hb
+                ^w5 == ^w5 - ^a * ^a * ^a * ^hb * ^d2 + ^h * ^a * (2 * ^hb * ^a - ^h * ^b) * ^c * ^e + ^x * ^h * ^hb
+                ^t == ^n / ^psi
+                ^uu == ^u * ^u
+                ^uv == ^u * ^ub
+                ^vv == ^ub * ^ub
+                ^e1(^j) == ^t * 0.5 * (^uv * ^q1 - ^uu * ^w5) + 0.375 * ^n * ^uu * ^uu
+                ^e2(^j) == ^t * (1.5 * ^uv * ^q2 + 0.5 * ^vv * ^q1 - ^uu * (1.5 * ^w3 + 0.5 * ^q4) - 0.5 * ^uv * ^w5) + 1.5 * ^n * ^uu * ^uv
+                ^e3(^j) == ^t * (^uv * ^q3 + ^vv * ^q2 - ^uu * ^w2 - ^uv * ^w3) + 1.5 * ^n * ^uu * ^vv
+                ^e4(^j) == ^t * 0.5 * (^uv * (^q3 + ^q4) + ^vv * ^q2 - ^uu * ^w2 - ^uv * (^w3 + ^q4)) + 0.75 * ^n * ^uu * ^vv
+                ^gd(^j) == ^n * ^uu
+            END IF
+            ^cv(^j) == ^c
+            ^nb(^j) == ^npv
+            ^na(^j) == ^n
+            ^ubf(^j) == ^up
+            ^um(^j) == ^u
+            ^uc(^j) == ^ub
+            ^hm(^j) == ^h
+            ^hc(^j) == ^hb
+            ^aa(^j) == ^a
+            ^ab(^j) == ^b
+            ^du(^j) == ^d
+            ^dn(^j) == ^e
+            ^ep(^j) == ^g
+            ^p1(^j) == ^q1
+            ^p2(^j) == ^q2
+            ^p3(^j) == ^q3
+            ^p4(^j) == ^q4
+            ^zv(^j) == ^zz
+            ^th(^j) == (THI S^j Z^z)
+            ^zz == ^zz + ^th(^j)
+            ^npv == ^n
+            ^up == ^u
+            ^ucp == ^ub
+        END FOR
+        ^t1 == ^q1
+        ^t2 == ^q2
+        ^t3 == ^q3
+        ^t4 == ^q4
+        ^kc == ^kf
+        IF ^kc = 0
+            ^kc == ^nl
+        END IF
+
+        ! ---- 逐条目 ----
+        FOR ^p 1 ^np
+            ^k == ^TF_KIND(^p)
+            IF ^k < 5
+                ^lo == ^TF_SA(^p)
+                ^hi == ^TF_SB(^p)
+                IF ^k = 3
+                    ! 单面楔角(绕自己的顶点倾斜 β)：闭式，不走下面的通用循环
+                    ! 公差值 > 0 是 TIR [mm]，倾角 = TIR / (2 MAP)；< 0 表示直接给倾角 [rad]
+                    ^be == 0
+                    IF ^TF_VAL(^p) < 0
+                        ^be == -^TF_VAL(^p)
+                    ELS
+                        ^t == (MAP S^lo Z^z)
+                        IF ^t > 0
+                            ^be == ^TF_VAL(^p) / (2 * ^t)
+                        END IF
+                    END IF
+                    ^t == ^nb(^lo) * ^be * ^hm(^lo) * ^du(^lo)
+                    ^s2 == ^aa(^lo) * ^t
+                    ^s3 == ^ab(^lo) * ^t
+                    ^s4 == -^psi * ^dn(^lo) * ^nb(^lo) * ^ubf(^lo) * ^be
+                    ^x == ^be * (^na(^lo) - ^nb(^lo)) / ^psi
+                    ^b == ^x * ^hm(^lo)
+                    ^a == -^x * ^hc(^lo)
+                ELS
+                    ^ee == 0
+                    ^be == 0
+                    ^zp == 0
+                    IF ^k = 1
+                        ^ee == ^TF_VAL(^p)
+                    END IF
+                    IF ^k = 2
+                        ^be == ^TF_VAL(^p)
+                        ^zp == ^zv(^lo)
+                    END IF
+                    IF ^k = 4
+                        ! 座面 = SB，被滚动的是 SA..SB-1；座面是平面时退化成平移
+                        ^t == ^cv(^hi)
+                        IF ABSF(^t) > 1.0E-9
+                            ^be == ^TF_VAL(^p) * ^t
+                            ^zp == ^zv(^hi) + 1 / ^t
+                        ELS
+                            ^ee == ^TF_VAL(^p)
+                        END IF
+                        ^hi == ^hi - 1
+                    END IF
+                    ^hs == 0
+                    ^he == 0
+                    ^nus == 0
+                    ^s2 == 0
+                    ^s3 == 0
+                    ^s4 == 0
+                    FOR ^j ^lo ^hi
+                        ^dv == ^ee + ^be * (^zv(^j) - ^zp)
+                        ^g == ^cv(^j) * ^dv + ^be
+                        ^w == ^hs * ^cv(^j) - ^g
+                        ^as == ^nus + ^nb(^j) * ^w
+                        ^t == ^as * ^hm(^j) * ^du(^j)
+                        ^x == ^ep(^j) * ^hm(^j) * ^hm(^j) * (^hs - ^dv)
+                        ^s2 == ^s2 - ^aa(^j) * ^t + ^x * ^hm(^j)
+                        ^s3 == ^s3 - ^ab(^j) * ^t + ^x * ^hc(^j)
+                        ^s4 == ^s4 - ^psi * ^dn(^j) * (^nus * ^hm(^j) * ^cv(^j) - ^nb(^j) * ^ubf(^j) * ^w)
+                        ^nus == ^nus - ^w * (^na(^j) - ^nb(^j))
+                        ^he == ^hs
+                        ^hs == ^hs + ^th(^j) * ^nus / ^na(^j)
+                    END FOR
+                    ^us == ^nus / ^na(^hi)
+                    ^b == ^na(^hi) * (^us * ^hm(^hi) - ^um(^hi) * ^he) / ^psi
+                    ^a == -^na(^hi) * (^us * ^hc(^hi) - ^uc(^hi) * ^he) / ^psi
+                END IF
+                IF ^T3_FORM = 2
+                    ^s2 == ^s2 + ^a * (^t1 - ^p1(^hi)) + ^b * (^t2 - ^p2(^hi))
+                    ^s3 == ^s3 + ^a * (^t2 - ^p2(^hi)) + ^b * (^t3 - ^p3(^hi))
+                    ^s4 == ^s4 + ^b * (^t4 - ^p4(^hi))
+                ELS
+                    ^s2 == ^s2 - ^a * ^p1(^hi) - ^b * ^p2(^hi)
+                    ^s3 == ^s3 - ^a * ^p2(^hi) - ^b * ^p3(^hi)
+                    ^s4 == ^s4 - ^b * ^p4(^hi)
+                END IF
+                ^cm == ^cf * ^s2 * ^s2
+                ^t == ^s3 + 0.5 * ^s4
+                ^vt(^p) == ^vt(^p) + ^wz * (2 * ^cm + ^f2 * (^t * ^t + ^s3 * ^s3) / 12)
+                IF ^dg = 1
+                    ^vy(^p) == ^vy(^p) + ^wz * (^cm + ^f2 * (^t * ^t / 12 + ^s3 * ^s3 / 24))
+                    ^vx(^p) == ^vx(^p) + ^wz * (^cm + ^f2 * ^s3 * ^s3 / 24)
+                    ^vc(^p) == ^vc(^p) + ^wz * ^cm
+                END IF
+            ELS
+                ! 厚度：面 lo 之后的厚度
+                ^lo == ^TF_SA(^p)
+                ^cm == 0
+                IF (^lo <> ^kc) AND (^lo <= ^jm)
+                    ^g0 == 0
+                    IF ABSF(^gd(^kc)) > 1.0E-30
+                        ^g0 == ^gd(^lo) / ^gd(^kc)
+                    END IF
+                    ^t == ^TF_VAL(^p) * ^il
+                    ^r1 == ^t * (^e1(^lo) - ^g0 * ^e1(^kc))
+                    ^r2 == ^t * (^e2(^lo) - ^g0 * ^e2(^kc))
+                    ^r3 == ^t * (^e3(^lo) - ^g0 * ^e3(^kc))
+                    ^r4 == ^t * (^e4(^lo) - ^g0 * ^e4(^kc))
+                    ^bt == ^r3 / 4 + ^r4 / 2
+                    ^cm == (^T3_M11 * ^r1 * ^r1 + 2 * ^T3_M12 * ^r1 * ^bt + ^T3_M22 * ^bt * ^bt) / 3
+                    ^cm == ^cm + ^r1 * ^r1 * ^T3_K9 / 180 + ^r2 * ^r2 * ^T3_K7 / 72 + ^r3 * ^r3 * ^T3_K5 / 24
+                    IF ^cm < 0
+                        ^cm == 0
+                    END IF
+                END IF
+                ^vt(^p) == ^vt(^p) + ^wz * ^cm
+                IF ^dg = 1
+                    ^vy(^p) == ^vy(^p) + ^wz * ^cm
+                END IF
+            END IF
+        END FOR
+    END FOR
+
+    ! ===================== 每类的统计量 =====================
+    ^tot == 0
+    IF ^TF_MODE = 1
+        ! 求和：一遍累加到各类(调焦用的那个厚度自己是 0，加进去不影响)
+        FOR ^k 1 5
+            ^cs(^k) == 0
+        END FOR
+        FOR ^p 1 ^np
+            ^k == ^TF_KIND(^p)
+            ^cs(^k) == ^cs(^k) + ^vt(^p)
+        END FOR
+        FOR ^k 1 5
+            ^TF_RSS(^k) == SQRTF(^cs(^k))
+            ^TF_CLS(^k) == ^TF_RSS(^k)
+            ^tot == ^tot + ^TF_W(^k) * ^TF_W(^k) * ^cs(^k)
+        END FOR
+    ELS
+        FOR ^k 1 5
+            ^nn == 0
+            ^rss == 0
+            FOR ^p 1 ^np
+                ! 调焦用的那个厚度自己恒为 0，不进统计
+                IF (^TF_KIND(^p) = ^k) AND ((^k < 5) OR (^TF_SA(^p) <> ^kf))
+                    ^nn == ^nn + 1
+                    ^arr(^nn) == ^vt(^p)
+                    ^rss == ^rss + ^arr(^nn)
+                END IF
+            END FOR
+            ^st == 0
+            IF ^nn >= 2
+                ^st == STDEV(^arr, ^nn)
+            END IF
+            ^TF_RSS(^k) == SQRTF(^rss)
+            ^TF_CLS(^k) == SQRTF(^st)
+            ^tot == ^tot + ^TF_W(^k) * ^TF_W(^k) * ^st
+        END FOR
+    END IF
+    ! ---- 逐条的诊断数组(只在 mode <> 0 时填) ----
+    IF ^dg = 1
+        FOR ^p 1 ^np
+            ^TF_RSY(^p) == SQRTF(^vy(^p))
+            ^TF_RSX(^p) == SQRTF(^vx(^p))
+            ^TF_RS(^p) == SQRTF(^vt(^p))
+            ^T3_CM(^p) == SQRTF(^vc(^p))
+        END FOR
+    END IF
+    ^TF_TOT == SQRTF(^tot)
+    ^res == ^TF_TOT
+END FCT ^res

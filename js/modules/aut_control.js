@@ -22,6 +22,11 @@ export default {
         { value: 'WFR', label: 'EFT WFR（波前）' },
       ],
     },
+    {
+      key: 'del', label: '光线网格间隔 DEL', type: 'text', default: '',
+      help: '留空 = CODE V 默认（含非球面的系统 0.22 = 每视场每波长半光瞳 34 条光线；纯球面 0.385 = 12 条）。'
+        + '粗优化可填 0.385（一只带非球面的定焦镜头上实测：50 轮总耗时约少 18%）；换网格后误差函数量级会变，降敏权重要重新看；收尾时改回留空。',
+    },
     { key: 'mxt', label: 'MXT 最大中心厚', type: 'number', default: 8, step: 0.1 },
     { key: 'mnt', label: 'MNT 最小中心厚', type: 'number', default: 0.7, step: 0.1 },
     { key: 'mne', label: 'MNE 最小边厚', type: 'number', default: 1.5, step: 0.1 },
@@ -44,6 +49,11 @@ export default {
     if (p.dra) control.push('DRA S1..I YES');
     if (p.eft) control.push(`EFT ${p.eft}`);
     if (p.efp) control.push('EFP ALL Y');
+    const del = String(p.del ?? '').trim();
+    if (del) {
+      if (/^\d*\.?\d+$/.test(del) && Number(del) > 0 && Number(del) < 1.5) control.push(`DEL ${fmt(Number(del))}   ! 光线网格间隔（留空 = CODE V 默认）`);
+      else throw new Error(`光线网格间隔 DEL 要填 0~1.41 之间的数，现在是「${del}」`);
+    }
     for (const k of ['mxt', 'mnt', 'mne', 'mna']) {
       if (p[k] !== '' && p[k] != null) control.push(`${k.toUpperCase()} ${fmt(p[k])}`);
     }

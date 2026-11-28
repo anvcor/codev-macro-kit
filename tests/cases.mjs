@@ -110,6 +110,51 @@ export const CASES = [
     expect: [['^ZM_N == 2', true], ['^ZM_LIST(2) == 2', true]],
   },
   {
+    id: 'tolt3_comp_dlt',
+    preset: 'e11',
+    project: { name: 'T25T3', title: '25 F1.8' },
+    modules: {
+      tolt3: { on: true },
+      comp: { p: { rows: [
+        { on: true, kind: 'DS+BT', s1: '20', s2: '21', note: '' },
+        { on: true, kind: 'DLT', s1: '11', s2: '', note: '对焦间隔' },
+      ] } },
+    },
+    expect: [
+      ['@TOLT3 == @TOL_T3(0)', true], ['IN TOL_T3_SETUP', true], ['^TF_FOCS == 11', true],
+      ['^TF_TTIR == 0', true], ['^TF_TRL == 0', true], ['^TF_TDS == 0.03', true], ['^TF_TGL == 0.03', true], ['^TF_S2 == 0', true],
+      ['^TF_W(3) == 0', true], ['偏心 / 倾斜 / 厚度', true],
+      ['@UNIFORM_EX("TAS", ^UNI_S1, ^UNI_S2)', true],
+    ],
+  },
+  {
+    id: 'tolt3_surf_image',
+    preset: 'sns_pure',
+    project: { name: 'T25T3B' },
+    modules: {
+      tolt3: { on: true, p: { thk: false, mode: 'std', wt: 0.008, wedge: true, roll: true } },
+      tolerance: { p: { tirMode: 'surf' } },
+      comp: { p: { rows: [{ on: true, kind: 'DLZ', s1: 'SI', s2: '', note: '' }] } },
+    },
+    expect: [
+      ['^TF_FOCS == 0', true], ['^TF_TTIR == -60 * 4.84813681E-6', true], ['^TF_TRL == 0.005', true], ['^TF_TGL == 0', true],
+      ['^TF_MODE == 2', true], ['^t3_wt == 0.008', true], ['^TF_W(5) == 0', true],
+    ],
+  },
+  {
+    id: 'tolt3_wedge_global',
+    preset: 'e11',
+    project: { name: 'T25T3C' },
+    modules: { tolt3: { on: true, p: { wedge: true } }, aut_control: { p: { del: '0.385' } } },
+    expect: [['DEL 0.385', true], ['^TF_TTIR == 60 * 4.84813681E-6 * 20', true], ['^TF_TRL == 0', true], ['^TF_W(3) == 1', true], ['偏心 / 倾斜 / 楔角 / 厚度', true]],
+  },
+  {
+    id: 'tolt3_off_by_default',
+    preset: 'e11',
+    project: { name: 'T35F14B' },
+    expect: [['@TOL_T3', false], ['IN TOLT3DEF', false], ['DEL 0', false]],
+  },
+  {
     id: 'bad_name',
     preset: 'e11',
     project: { name: '中文项目' },

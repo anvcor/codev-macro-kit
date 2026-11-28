@@ -13,6 +13,7 @@ import aspheres from './aspheres.js';
 import sna_cap from './sna_cap.js';
 import uniform from './uniform.js';
 import sns from './sns.js';
+import tolt3 from './tolt3.js';
 import noinfl from './noinfl.js';
 import custom from './custom.js';
 import tolerance from './tolerance.js';
@@ -31,6 +32,7 @@ export const MODULES = [
   sna_cap,
   uniform,
   sns,
+  tolt3,
   noinfl,
   custom,
   tolerance,

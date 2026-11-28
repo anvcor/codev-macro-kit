@@ -1,0 +1,317 @@
+! ============================================================================
+! TOL_T3_SETUP.SEQ
+! 为 @TOL_T3（元件公差敏感度，纯三阶）准备数据。主宏在 AUT 之前 IN 一次。
+! 镜头换了面数、胶合关系、非球面的位置，或者改了设置，都要重新 IN 一次。
+! 本文件自带元件识别，不依赖别的文件。
+!
+! 元件怎么识别（全自动，不用填面号；规则和 CODE V 的 DEF TOL 一致）
+!   1) 一个元件(组) = 连续的"面后是玻璃"的面，加上其后第一个"面后是空气"的面。
+!      单片 = 2 个面，双胶合 = 3 个面，三胶合 = 4 个面。判据只有一个：(GLA Sk) 是不是空。
+!   2) 光阑、哑面(前后都是空气)不属于任何元件，自动跳过。
+!   3) 镜头末尾的平行平板(保护玻璃、滤光片：整组的面都是平面)自动排除，范围到最后一片有
+!      曲率或非球面的元件为止。镜头中间的平板照常算。
+!   4) 每个元件 1 条偏心、1 条倾斜(绕首面顶点)；元件的每个面 1 条楔角；每个胶合面 1 条滚动
+!      (座面是胶合面，被滚动的是它前面的面)；范围内每个面之后的厚度 1 条(玻璃中心厚或空气间隔)。
+!   5) 非球面：TYP SUR = ASP 用 K 和四次项 A，= CON 只用 K，其余按球面算(会打印提示)。
+!   想手工限定范围时才填 ^TF_S1 / ^TF_S2，否则都填 0。识别结果会打印出来，可以核对。
+!
+! 主宏在 IN 本文件之前设置（全部 GBL）：
+!     ^TF_TDS ^TF_TBT ^TF_TTIR ^TF_TRL   偏心 [mm] / 倾斜 [rad] / 楔角 TIR [mm] / 滚动 [mm]，0 = 不生成这一类
+!                                        楔角：TIR > 0 时每个面的倾角 = TIR / (2 MAP)，MAP 取本文件运行时的值，之后固定；
+!                                        填负数表示直接给倾角 [rad]
+!                                        (对应公差宏里"每个面用自己的通光直径"的写法)
+!     ^TF_TGL ^TF_TAIR                   厚度：面后是玻璃 / 是空气 [mm]，0 = 不生成
+!     ^TF_W(1..5)                        每类的降敏强度：偏心 / 倾斜 / 楔角 / 滚动 / 厚度
+!     ^TF_MODE                           1 = 求和   2 = 标准差
+!     ^T3_FORM                           1 = 物侧形式(默认)   2 = 像侧形式(专利的四项式)
+!     ^TF_S1 ^TF_S2                      面范围，0 = 自动
+!     ^TF_FOCS                           厚度类用哪个面的厚度调焦：0 = 像面；c = Sc 的厚度(对应 TOR 的 CMP DLT Sc)。
+!                                        要和公差分析用的调焦补偿器一致。本文件读走以后清零。
+!     ^ZM_LIST ^ZM_N                     参与的变焦组态
+!
+! 本文件算出：
+!     条目表 ^TF_NP ^TF_KIND ^TF_SA ^TF_SB ^TF_VAL（类型 1 偏心 2 倾斜 3 楔角 4 滚动 5 厚度）
+!     元件表 ^T3_NG ^T3_GA(g) ^T3_GB(g)（第 g 个元件的首、末面）
+!     ^T3_ASP(j)  面 j 的类型：0 球面  1 只有二次曲面系数  2 非球面
+!     视场平均（w_f = WTF，H_f = 归一化视场，σ_f = 1 - (VUY + VLY)/2 是子午方向的光瞳宽度；
+!     三阶公式本身不含渐晕，这里只按光瞳缩小的比例粗略折算）：
+!       ^T3_H2 = <H² σ⁴>   ^T3_CF = <σ⁶>                        偏心四类用
+!       ^T3_K9 = <σ⁸>   ^T3_K7 = <H² σ⁶>   ^T3_K5 = <H⁴ σ⁴>     厚度用
+!       ^T3_M11 ^T3_M12 ^T3_M22   厚度类扣掉公共离焦以后，(r1, β) 的二次型系数
+! ============================================================================
+GBL NUM ^TF_NP ^TF_KIND(150) ^TF_SA(150) ^TF_SB(150) ^TF_VAL(150)
+GBL NUM ^TF_RS(150) ^TF_RSY(150) ^TF_RSX(150) ^TF_CLS(5) ^TF_RSS(5) ^TF_TOT
+GBL NUM ^TF_S1 ^TF_S2
+GBL NUM ^TF_TDS ^TF_TBT ^TF_TTIR ^TF_TRL ^TF_TGL ^TF_TAIR
+GBL NUM ^TF_W(5) ^TF_MODE ^TF_FOCS ^TF_XFOC
+GBL NUM ^ZM_LIST(20) ^ZM_N
+GBL NUM ^T3_ASP(62) ^T3_H2 ^T3_CF ^T3_FORM ^T3_CM(150)
+GBL NUM ^T3_M11 ^T3_M12 ^T3_M22 ^T3_K9 ^T3_K7 ^T3_K5
+GBL NUM ^T3_NG ^T3_GA(40) ^T3_GB(40)
+LCL NUM ^gf(40) ^i ^j ^k ^g ^is ^ie ^ns ^nl ^np ^s1 ^s2 ^flat ^val ^z
+LCL NUM ^f ^nf ^w ^sw ^hf ^sg ^ymx ^yv ^inf ^qa ^qb ^qq ^saa ^sab ^sbb ^saq ^sbq ^sqq
+LCL STR ^ty
+
+^ns == (NUM S)
+^nl == ^ns - 1
+IF ^ns > 60
+   WRI "TOL_T3 WARNING: more than 60 surfaces - arrays in TOL_T3_DEF are too small, do not use."
+END IF
+
+! ---------------------------------------------------------------- 默认值
+IF ^ZM_N < 1
+   ^ZM_N == 1
+   ^ZM_LIST(1) == 1
+END IF
+^z == ^ZM_LIST(1)
+IF (^TF_MODE <> 1) AND (^TF_MODE <> 2)
+   ^TF_MODE == 1
+END IF
+IF (^T3_FORM <> 1) AND (^T3_FORM <> 2)
+   ^T3_FORM == 1
+END IF
+
+! ---------------------------------------------------------------- 元件识别（整只镜头）
+^T3_NG == 0
+^i == 1
+WHI ^i <= ^nl
+   IF (GLA S^i) <> ''
+      ^is == ^i
+      WHI ((GLA S^i) <> '') AND (^i < ^nl)
+         ^i == ^i + 1
+      END WHI
+      ^ie == ^i
+      ^flat == 1
+      FOR ^k ^is ^ie
+         ^ty == (TYP SUR S^k)
+         IF (ABSF((CUY S^k)) > 1.0E-10) OR ((^ty <> 'SPH') AND (^ty <> 'CON'))
+            ^flat == 0
+         END IF
+      END FOR
+      IF ^T3_NG < 40
+         ^T3_NG == ^T3_NG + 1
+         ^T3_GA(^T3_NG) == ^is
+         ^T3_GB(^T3_NG) == ^ie
+         ^gf(^T3_NG) == ^flat
+      END IF
+      ^i == ^ie + 1
+   ELS
+      ^i == ^i + 1
+   END IF
+END WHI
+
+! ---------------------------------------------------------------- 面范围
+^s1 == ^TF_S1
+IF ^s1 < 1
+   ^s1 == 1
+END IF
+^s2 == ^TF_S2
+IF (^s2 < ^s1) OR (^s2 > ^nl)
+   ! 自动：到最后一个不是平行平板的元件为止
+   ^s2 == ^nl
+   ^g == ^T3_NG
+   WHI (^g >= 1) AND (^gf(^g) = 1)
+      ^g == ^g - 1
+   END WHI
+   IF ^g >= 1
+      ^s2 == ^T3_GB(^g)
+   END IF
+END IF
+^TF_S1 == ^s1
+^TF_S2 == ^s2
+
+! ---------------------------------------------------------------- 条目表
+! KIND: 1 = 组偏心   2 = 组倾斜   3 = 单面楔角   4 = 胶合滚动   5 = 厚度
+^np == 0
+FOR ^g 1 ^T3_NG
+   ^is == ^T3_GA(^g)
+   ^ie == ^T3_GB(^g)
+   IF (^is >= ^s1) AND (^ie <= ^s2)
+      IF ^TF_TDS <> 0
+         ^np == ^np + 1
+         ^TF_KIND(^np) == 1
+         ^TF_SA(^np) == ^is
+         ^TF_SB(^np) == ^ie
+         ^TF_VAL(^np) == ^TF_TDS
+      END IF
+      IF ^TF_TBT <> 0
+         ^np == ^np + 1
+         ^TF_KIND(^np) == 2
+         ^TF_SA(^np) == ^is
+         ^TF_SB(^np) == ^ie
+         ^TF_VAL(^np) == ^TF_TBT
+      END IF
+      IF ^TF_TTIR <> 0
+         FOR ^k ^is ^ie
+            ^np == ^np + 1
+            ^TF_KIND(^np) == 3
+            ^TF_SA(^np) == ^k
+            ^TF_SB(^np) == ^k
+            ! 楔角在这里就换成倾角 [rad] 存成负数（函数里负数 = 直接给倾角），优化过程中不再读 MAP：
+            ! (MAP Sk) 这个数据库项很贵，每次调用读 20 多次会占掉函数一大半时间
+            ^val == ^TF_TTIR
+            IF ^TF_TTIR > 0
+               ^val == 0
+               IF (MAP S^k Z^z) > 0
+                  ^val == -^TF_TTIR / (2 * (MAP S^k Z^z))
+               END IF
+            END IF
+            ^TF_VAL(^np) == ^val
+         END FOR
+      END IF
+      IF ^TF_TRL <> 0
+         FOR ^k ^is+1 ^ie-1
+            ^np == ^np + 1
+            ^TF_KIND(^np) == 4
+            ^TF_SA(^np) == ^is
+            ^TF_SB(^np) == ^k
+            ^TF_VAL(^np) == ^TF_TRL
+         END FOR
+      END IF
+   END IF
+END FOR
+FOR ^i ^s1 ^s2
+   ^val == ^TF_TAIR
+   IF (GLA S^i) <> ''
+      ^val == ^TF_TGL
+   END IF
+   IF ^val <> 0
+      ^np == ^np + 1
+      ^TF_KIND(^np) == 5
+      ^TF_SA(^np) == ^i
+      ^TF_SB(^np) == ^i
+      ^TF_VAL(^np) == ^val
+   END IF
+END FOR
+IF ^np > 150
+   WRI Q"TOL_T3 WARNING: '3d' entries, only the first 150 are used." ^np
+   ^np == 150
+END IF
+^TF_NP == ^np
+
+! ---------------------------------------------------------------- 厚度类的调焦（读走后清零）
+^TF_XFOC == 0
+IF (^TF_FOCS >= ^s1) AND (^TF_FOCS <= ^s2)
+   ^TF_XFOC == ^TF_FOCS
+END IF
+IF (^TF_FOCS <> 0) AND (^TF_XFOC = 0)
+   WRI "TOL_T3 note: ^TF_FOCS is outside the surface range - the thickness class uses image refocus."
+END IF
+^TF_FOCS == 0
+
+! ---------------------------------------------------------------- 面型
+FOR ^j 1 60
+   ^T3_ASP(^j) == 0
+END FOR
+FOR ^j 1 ^nl
+   ^ty == (TYP SUR S^j)
+   IF ^ty = 'CON'
+      ^T3_ASP(^j) == 1
+   END IF
+   IF ^ty = 'ASP'
+      ^T3_ASP(^j) == 2
+   END IF
+   IF (^ty <> 'SPH') AND (^ty <> 'CON') AND (^ty <> 'ASP')
+      WRI Q"TOL_T3 note: surface S'2d' is of type '3c' - treated as a sphere." ^j ^ty
+   END IF
+END FOR
+
+! ---------------------------------------------------------------- 视场平均
+^nf == (NUM F)
+^inf == 0
+IF (THI S0 Z^z) > 1.0E9
+   ^inf == 1
+END IF
+^ymx == 0
+FOR ^f 1 ^nf
+   IF ^inf = 1
+      ^yv == ABSF(TANF((YAN F^f Z^z) * 3.14159265358979 / 180))
+   ELS
+      ^yv == ABSF((YRI F^f Z^z))
+   END IF
+   IF ^yv > ^ymx
+      ^ymx == ^yv
+   END IF
+END FOR
+^sw == 0
+^T3_H2 == 0
+^T3_CF == 0
+^T3_K9 == 0
+^T3_K7 == 0
+^T3_K5 == 0
+^saa == 0
+^sab == 0
+^sbb == 0
+^saq == 0
+^sbq == 0
+^sqq == 0
+FOR ^f 1 ^nf
+   IF ^inf = 1
+      ^yv == ABSF(TANF((YAN F^f Z^z) * 3.14159265358979 / 180))
+   ELS
+      ^yv == ABSF((YRI F^f Z^z))
+   END IF
+   ^hf == 0
+   IF ^ymx > 0
+      ^hf == ^yv / ^ymx
+   END IF
+   ^sg == 1 - ((VUY F^f Z^z) + (VLY F^f Z^z)) / 2
+   ^w == (WTF F^f)
+   ^sw == ^sw + ^w
+   ^T3_H2 == ^T3_H2 + ^w * ^hf * ^hf * ^sg**4
+   ^T3_CF == ^T3_CF + ^w * ^sg**6
+   ^T3_K9 == ^T3_K9 + ^w * ^sg**8
+   ^T3_K7 == ^T3_K7 + ^w * ^hf * ^hf * ^sg**6
+   ^T3_K5 == ^T3_K5 + ^w * ^hf**4 * ^sg**4
+   ! 厚度类：c4(f) = r1·qa + β·qb + a·qq，a 是所有视场共用的离焦量
+   ^qa == ^sg**4 / 2
+   ^qb == ^hf * ^hf * ^sg * ^sg
+   ^qq == ^sg * ^sg / 2
+   ^saa == ^saa + ^w * ^qa * ^qa
+   ^sab == ^sab + ^w * ^qa * ^qb
+   ^sbb == ^sbb + ^w * ^qb * ^qb
+   ^saq == ^saq + ^w * ^qa * ^qq
+   ^sbq == ^sbq + ^w * ^qb * ^qq
+   ^sqq == ^sqq + ^w * ^qq * ^qq
+END FOR
+IF ^sw > 0
+   ^T3_H2 == ^T3_H2 / ^sw
+   ^T3_CF == ^T3_CF / ^sw
+   ^T3_K9 == ^T3_K9 / ^sw
+   ^T3_K7 == ^T3_K7 / ^sw
+   ^T3_K5 == ^T3_K5 / ^sw
+   ^T3_M11 == (^saa - ^saq * ^saq / ^sqq) / ^sw
+   ^T3_M12 == (^sab - ^saq * ^sbq / ^sqq) / ^sw
+   ^T3_M22 == (^sbb - ^sbq * ^sbq / ^sqq) / ^sw
+ELS
+   ^T3_H2 == 0.5
+   ^T3_CF == 1
+   ^T3_K9 == 1
+   ^T3_K7 == 0.5
+   ^T3_K5 == 0.33
+   ^T3_M11 == 0
+   ^T3_M12 == 0
+   ^T3_M22 == 0.08
+END IF
+
+! ---------------------------------------------------------------- 打印识别结果
+WRI Q"TOL_T3 setup: '2d' elements found, range S'2d'..S'2d', '3d' entries;  form = '1d'  mode = '1d' (1 sum / 2 stdev)" ^T3_NG ^s1 ^s2 ^np ^T3_FORM ^TF_MODE
+FOR ^g 1 ^T3_NG
+   ^is == ^T3_GA(^g)
+   ^ie == ^T3_GB(^g)
+   IF (^is >= ^s1) AND (^ie <= ^s2)
+      WRI Q"   element '2d': S'2d'..'2d'  ('1d' surfaces)" ^g ^is ^ie (^ie - ^is + 1)
+   ELS
+      IF ^gf(^g) = 1
+         WRI Q"   element '2d': S'2d'..'2d'  plane-parallel plate - not used" ^g ^is ^ie
+      ELS
+         WRI Q"   element '2d': S'2d'..'2d'  outside the range - not used" ^g ^is ^ie
+      END IF
+   END IF
+END FOR
+IF ^TF_XFOC > 0
+   WRI Q"   thickness class: refocus by the thickness of S'2d' (as CMP DLT)" ^TF_XFOC
+ELS
+   WRI "   thickness class: refocus by the image plane"
+END IF
+WRI Q"   field averages: H2 = '1.4d'  coma factor = '1.4d'" ^T3_H2 ^T3_CF

@@ -13,7 +13,10 @@ import { createPreview } from './ui/preview.js';
 import * as io from './ui/fileio.js';
 
 // lib/ 里的函数库文件（GitHub Pages 没有目录列表，所以写死；加了新库文件要加到这里）
-const LIB_FILES = ['UNIFORMEXDEF.SEQ', 'UNIFORM_EX_DEF.SEQ', 'SENSEXDEF.SEQ', 'SENS_EX_DEF.SEQ', 'NOINFLDEF.SEQ', 'NOINFL_DEF.SEQ'];
+const LIB_FILES = [
+  'UNIFORMEXDEF.SEQ', 'UNIFORM_EX_DEF.SEQ', 'SENSEXDEF.SEQ', 'SENS_EX_DEF.SEQ', 'NOINFLDEF.SEQ', 'NOINFL_DEF.SEQ',
+  'TOLT3DEF.SEQ', 'TOL_T3_DEF.SEQ', 'TOL_T3_SETUP.SEQ', 'TOL_T3_REPORT.SEQ',
+];
 const LS_CFG = 'cvkit.current'; // 当前配置（自动保存）
 const LS_UI = 'cvkit.ui'; // 界面状态：展开了哪些卡片
 const DEBOUNCE_MS = 150;

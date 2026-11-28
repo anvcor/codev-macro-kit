@@ -1,0 +1,48 @@
+! ============================================================================
+! TOL_T3_REPORT.SEQ
+! 调用一次 @TOL_T3 并打印：每一类公差的统计量、每条公差的三阶敏感度 RS(波数)。
+! 用法：跑过优化宏(或 IN 过 TOLT3DEF 和 TOL_T3_SETUP)之后  IN TOL_T3_REPORT
+!
+! value 一列是扰动量：偏心 / 滚动 / 厚度 [mm]，倾斜 [rad]，楔角是换算好的倾角 [rad]（TIR / (2 MAP)，负号只是"已换算"的标记）。
+! RS 是该条公差引起的 RMS 波前变化里的三阶部分，不带元件补偿组：
+!   偏心 / 倾斜 / 楔角 / 滚动 = 轴上彗差 + 线性像散 / 像面倾斜，"coma" 一列是其中轴上彗差的部分；
+!     Y / X 两列对应 DSY / DSX、BTY / BTX、TRY / TRX、RLY / RLX。
+!   厚度 = 调焦以后剩下的球差、彗差、像散和场曲的变化，只有一个数，写在 Y 列。
+! ============================================================================
+GBL NUM ^TF_NP ^TF_KIND(150) ^TF_SA(150) ^TF_SB(150) ^TF_VAL(150)
+GBL NUM ^TF_RS(150) ^TF_RSY(150) ^TF_RSX(150) ^TF_CLS(5) ^TF_RSS(5) ^TF_TOT
+GBL NUM ^TF_W(5) ^TF_MODE ^TF_XFOC
+GBL NUM ^T3_H2 ^T3_CF ^T3_FORM ^T3_CM(150)
+LCL NUM ^k ^v
+LCL STR ^kn
+
+^v == @TOL_T3(1)
+WRI " "
+WRI Q"TOL_T3  return value = '2.5d'   (mode '1d': 2 = stdev of RS^2 within each class, 1 = sum;  form '1d')" ^v ^TF_MODE ^T3_FORM
+WRI "   class            weight   statistic   RSS of RS (waves)"
+WRI Q"   1 decenter  DS   '2.3d'    '1.5d'     '1.4d'" ^TF_W(1) ^TF_CLS(1) ^TF_RSS(1)
+WRI Q"   2 tilt      BT   '2.3d'    '1.5d'     '1.4d'" ^TF_W(2) ^TF_CLS(2) ^TF_RSS(2)
+WRI Q"   3 wedge     TR   '2.3d'    '1.5d'     '1.4d'" ^TF_W(3) ^TF_CLS(3) ^TF_RSS(3)
+WRI Q"   4 roll      RL   '2.3d'    '1.5d'     '1.4d'" ^TF_W(4) ^TF_CLS(4) ^TF_RSS(4)
+WRI Q"   5 thickness DLT  '2.3d'    '1.5d'     '1.4d'" ^TF_W(5) ^TF_CLS(5) ^TF_RSS(5)
+IF ^TF_XFOC > 0
+   WRI Q"   thickness refocused by the thickness of S'2d' (that entry is 0 and not counted)" ^TF_XFOC
+END IF
+WRI "    #  type  Sa..Sb     value        RS       Y        X       coma"
+FOR ^k 1 ^TF_NP
+   ^kn == 'DS '
+   IF ^TF_KIND(^k) = 2
+      ^kn == 'BT '
+   END IF
+   IF ^TF_KIND(^k) = 3
+      ^kn == 'TR '
+   END IF
+   IF ^TF_KIND(^k) = 4
+      ^kn == 'RL '
+   END IF
+   IF ^TF_KIND(^k) = 5
+      ^kn == 'DLT'
+   END IF
+   WRI Q"  '3d'  '3c'  S'2d'..'2d'  '2.7d'  '1.4d'   '1.4d'   '1.4d'   '1.4d'" ^k ^kn ^TF_SA(^k) ^TF_SB(^k) ^TF_VAL(^k) ^TF_RS(^k) ^TF_RSY(^k) ^TF_RSX(^k) ^T3_CM(^k)
+END FOR
+WRI " "

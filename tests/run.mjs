@@ -41,5 +41,16 @@ for (const c of CASES.filter((c) => c.id.includes(filter))) {
     }
   }
 }
+// 网页界面按 js/app.js 里写死的 LIB_FILES 清单去取 lib/ 的文件（GitHub Pages 没有目录列表）：
+// lib/ 里有、清单里没有的文件，Node 这边能生成，浏览器里会报"函数库文件没找到"。
+{
+  const app = fs.readFileSync(path.join(root, 'js', 'app.js'), 'utf8');
+  const m = /const LIB_FILES = \[([\s\S]*?)\];/.exec(app);
+  const listed = m ? [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]) : [];
+  const missing = Object.keys(libs).filter((f) => !listed.includes(f));
+  const ok = !!m && missing.length === 0;
+  if (!ok) bad++;
+  console.log(`${ok ? 'OK  ' : 'FAIL'} lib_files_listed       js/app.js 的 LIB_FILES ${ok ? '包含 lib/ 的全部文件' : '缺：' + missing.join(' ')}`);
+}
 console.log(bad ? `\n${bad} 项不通过` : '\n全部通过');
 process.exit(bad ? 1 : 0);
