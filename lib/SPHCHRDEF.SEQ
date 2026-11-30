@@ -1,0 +1,14 @@
+! ============================================================================
+! SPHCHRDEF.SEQ
+!
+! 入口文件：IN SPHCHRDEF
+!
+! 和 SENSEXDEF.SEQ 同一套路：DRO FCT 是运行时命令，FCT 定义是预编译的，
+! 不能写在同一个文件里顺序执行，所以这里先 DRO，再 IN 真正的定义文件。
+! @SPHCHR(fld, zm, wsel) 和 @SPHCHRA(zm) 的用法说明见 SPHCHR_DEF.SEQ 文件头；
+! 各视场、各环带、各波长的纵向焦点表用 SPHCHR_REPORT.SEQ 打印。
+! ============================================================================
+
+DRO FCT SPHCHR
+DRO FCT SPHCHRA
+IN SPHCHR_DEF

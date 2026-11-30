@@ -16,6 +16,7 @@ import * as io from './ui/fileio.js';
 const LIB_FILES = [
   'UNIFORMEXDEF.SEQ', 'UNIFORM_EX_DEF.SEQ', 'SENSEXDEF.SEQ', 'SENS_EX_DEF.SEQ', 'NOINFLDEF.SEQ', 'NOINFL_DEF.SEQ',
   'TOLT3DEF.SEQ', 'TOL_T3_DEF.SEQ', 'TOL_T3_SETUP.SEQ', 'TOL_T3_REPORT.SEQ',
+  'SPHCHRDEF.SEQ', 'SPHCHR_DEF.SEQ', 'SPHCHR_REPORT.SEQ',
 ];
 const LS_CFG = 'cvkit.current'; // 当前配置（自动保存）
 const LS_UI = 'cvkit.ui'; // 界面状态：展开了哪些卡片

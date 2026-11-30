@@ -8,6 +8,7 @@ import desens_common from './desens_common.js';
 import constraints from './constraints.js';
 import cra from './cra.js';
 import ray_axis from './ray_axis.js';
+import sphchr from './sphchr.js';
 import rdy_bounds from './rdy_bounds.js';
 import aspheres from './aspheres.js';
 import sna_cap from './sna_cap.js';
@@ -27,6 +28,7 @@ export const MODULES = [
   constraints,
   cra,
   ray_axis,
+  sphchr,
   rdy_bounds,
   aspheres,
   sna_cap,

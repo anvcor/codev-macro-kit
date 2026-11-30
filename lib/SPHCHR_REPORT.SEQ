@@ -1,0 +1,85 @@
+! ============================================================================
+! SPHCHR_REPORT.SEQ
+! 打印 @SPHCHR 的结果：每个参与的视场先给约束用的那个数，再给一张"纵向焦点 - 光瞳高度"表
+! （每个波长一行；轴上视场这张表就是 FIE 的 LSA 表在 0.3 / 0.5 / 0.7 / 0.85 / 1.0 处的值）。
+! 用法：跑过优化宏(或 IN 过 SPHCHRDEF 并设好 ^SC_ 开头的全局量)之后  IN SPHCHR_REPORT
+!
+! 需要的全局量：
+!   ^SC_NF  ^SC_FLD(12)     要打印的视场个数和视场号
+!   ^SC_ZM                  组态号
+!   ^SC_NZ ^SC_RHO ^SC_ZW ^SC_WMODE ^SC_TS ^SC_NORM    见 SPHCHR_DEF.SEQ 文件头
+! 表里 T = 上下一对光线的交点（子午），S = 弧矢光线回到子午面处；spread = 各波长相对平均值的 RMS。
+! 表里的焦点和 spread 都是没有折算的纵向量 [mm]；"cone factor" 是 ^SC_NORM = 1 时轴外视场乘的折算系数
+! （这一对光线的半会聚角 / 轴上标称值），约束用的数 = 折算后的 RMS。
+! 视场多于 4 个时每个视场只打印汇总的一行，不打印焦点表（表太长；要看就把 ^SC_NF 临时改小）。
+! 打印表格时临时把环带换成 5 个固定的，打印完恢复，不影响约束。
+! ============================================================================
+GBL NUM ^SC_NZ ^SC_RHO(6) ^SC_ZW(6) ^SC_WMODE ^SC_TS ^SC_NORM
+GBL NUM ^SC_ZT(6,12) ^SC_ZS(6,12) ^SC_DT(6) ^SC_DS(6) ^SC_FT(6) ^SC_FS(6) ^SC_E(144) ^SC_AX ^SC_BAD
+GBL NUM ^SC_NF ^SC_FLD(12) ^SC_ZM
+LCL NUM ^k ^f ^w ^i ^v ^nw ^nzs ^rs(6) ^zs(6) ^a ^n
+
+^nw == (NUM W)
+IF ^nw > 12
+   ^nw == 12
+END IF
+^nzs == ^SC_NZ
+FOR ^i 1 6
+   ^rs(^i) == ^SC_RHO(^i)
+   ^zs(^i) == ^SC_ZW(^i)
+END FOR
+
+WRI " "
+WRI Q"SPHCHR  zoom 'd'   wavelength weights: 'd' (0 = equal, 1 = WTW)   off-axis cone scaling: 'd'   constraint zones: 'd'" ^SC_ZM ^SC_WMODE ^SC_NORM ^nzs
+FOR ^i 1 ^nzs
+   WRI Q"   zone 'd'   rel. pupil height '1.4d'   weight '1.3d'" ^i ^rs(^i) ^zs(^i)
+END FOR
+^a == 0
+^n == 0
+FOR ^k 1 ^SC_NF
+   ^f == ^SC_FLD(^k)
+   ! 约束用的那个数（用户设的环带）
+   ^v == @SPHCHR(^f, ^SC_ZM, 0)
+   ^a == ^a + ^v * ^v
+   ^n == ^n + 1
+   IF ^SC_NF > 4
+      WRI Q"SPHCHR  F'2d'  RMS spread = '1.6d' mm   raw T '1.6d'  S '1.6d'   cone factor T '1.3d'  S '1.3d'   failed rays 'd'" ^f ^v ^SC_DT(1) ^SC_DS(1) ^SC_FT(1) ^SC_FS(1) ^SC_BAD
+   ELS
+      WRI " "
+      WRI Q"SPHCHR  F'd'   RMS spread of the focus over wavelengths = '1.6d' mm   (cone factor T '1.3d'  S '1.3d';  failed rays: 'd')" ^f ^v ^SC_FT(1) ^SC_FS(1) ^SC_BAD
+      ! 表格：5 个固定环带
+      ^SC_NZ == 5
+      ^SC_RHO(1) == 0.3
+      ^SC_RHO(2) == 0.5
+      ^SC_RHO(3) == 0.7
+      ^SC_RHO(4) == 0.85
+      ^SC_RHO(5) == 1.0
+      FOR ^i 1 5
+         ^SC_ZW(^i) == 1
+      END FOR
+      ^v == @SPHCHR(^f, ^SC_ZM, 0)
+      WRI "   focus [mm] at rel. pupil height     0.30       0.50       0.70       0.85       1.00"
+      IF (^SC_AX = 1) OR (^SC_TS <> 2)
+         FOR ^w 1 ^nw
+            WRI Q"   T  W'2d' '4.1d' nm            '2.6d'  '2.6d'  '2.6d'  '2.6d'  '2.6d'" ^w (WL W^w) ^SC_ZT(1,^w) ^SC_ZT(2,^w) ^SC_ZT(3,^w) ^SC_ZT(4,^w) ^SC_ZT(5,^w)
+         END FOR
+         WRI Q"   T  spread                    '2.6d'  '2.6d'  '2.6d'  '2.6d'  '2.6d'" ^SC_DT(1) ^SC_DT(2) ^SC_DT(3) ^SC_DT(4) ^SC_DT(5)
+      END IF
+      IF (^SC_AX = 0) AND (^SC_TS <> 1)
+         FOR ^w 1 ^nw
+            WRI Q"   S  W'2d' '4.1d' nm            '2.6d'  '2.6d'  '2.6d'  '2.6d'  '2.6d'" ^w (WL W^w) ^SC_ZS(1,^w) ^SC_ZS(2,^w) ^SC_ZS(3,^w) ^SC_ZS(4,^w) ^SC_ZS(5,^w)
+         END FOR
+         WRI Q"   S  spread                    '2.6d'  '2.6d'  '2.6d'  '2.6d'  '2.6d'" ^SC_DS(1) ^SC_DS(2) ^SC_DS(3) ^SC_DS(4) ^SC_DS(5)
+      END IF
+      ! 恢复用户设的环带
+      ^SC_NZ == ^nzs
+      FOR ^i 1 6
+         ^SC_RHO(^i) == ^rs(^i)
+         ^SC_ZW(^i) == ^zs(^i)
+      END FOR
+   END IF
+END FOR
+IF ^n > 0
+   WRI Q"SPHCHR  all 'd' fields: RMS spread = '1.6d' mm" ^n SQRTF(^a / ^n)
+END IF
+WRI " "

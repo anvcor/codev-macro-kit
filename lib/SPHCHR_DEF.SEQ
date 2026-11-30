@@ -1,0 +1,447 @@
+! ============================================================================
+! SPHCHR_DEF.SEQ
+! 只包含 @SPHCHR 和 @SPHCHRA 的函数体定义。不要直接 IN 这个文件——请运行 SPHCHRDEF.SEQ
+! （先 DRO FCT 再 IN 本文件，避免"重复定义"报错）。
+!
+! @SPHCHR(fld, zm, wsel)   色球差收拢：指定光瞳环带上，各波长纵向焦点的离散程度 [mm]
+! @SPHCHRA(zm)             一次把 ^SC_FLD 里所有视场都算完，结果放进全局数组（见文件末尾）
+!
+!   FIE 选项的 LSA 图（纵向球差，每个波长一条曲线）只能看、不能进 AUT。这个函数用实光线算同一个量，
+!   并推广到轴外视场：
+!     子午 T：光瞳 (0, +ρ) 和 (0, -ρ) 一对光线在子午面内的交点到像面的轴向距离
+!               zT = -(y上 - y下) / (tan上 - tan下)
+!             一对光线相减，倍率色差（两条光线一起平移）和彗差的平移部分自动消掉。
+!     弧矢 S：光瞳 (ρ, 0) 的光线回到子午面 (x = 0) 处到像面的轴向距离
+!               zS = -x / tanx
+!     轴上视场 zT = zS = LSA 图上相对光瞳高度 ρ 处的横坐标（已和 FIE 的 LSA 表逐个波长对过）。
+!   ρ 是渐晕后光瞳的归一化坐标：一对光线以渐晕后光瞳的中心为中心（ρ = 1 的上下光线就是 R2 / R3）；
+!   弧矢光线取渐晕后光瞳中心的高度（R4 取的是 y = 0 的高度，上下渐晕不对称时两者不同）。
+!   各波长用同一条物方光线（按参考波长的光瞳标定），所以比较的是"同一束光里不同颜色的焦点"。
+!   和 FIE 的场曲（X-FOCUS / Y-FOCUS）的区别：那是主光线旁边无限细光束的焦点，这里是有限环带上的焦点。
+!
+!   每个环带、每个方向上：m = 各波长焦点的加权平均，d(w) = z(w) - m。
+!     wsel = 0   返回 SQRTF( 对环带、T/S、波长加权平均的 d² )，恒 >= 0。
+!                用法 1（惩罚）：  @SC1 == @SPHCHR(1, 1, 0) ; @SC1 = 0 ; WTC w     贡献 = (w * 1000 * 返回值)^2
+!                用法 2（上限）：  @SC1 == @SPHCHR(1, 1, 0) ; @SC1 < 0.005         各波长焦点的 RMS 离散 < 5 微米
+!                注意它在 0 附近斜率不连续（手册提醒避免 SQRTF(a**2) 这类写法），做软约束时收敛不如下面的逐项写法。
+!     wsel = -k  返回逐项偏差数组的第 k 项 ^SC_E(k)（带符号）。逐项写法见 @SPHCHRA。
+!     wsel = k   （1..波长数）返回第 k 个波长的 d，对环带、T / S 取平均。只有 1 个环带、只看轴上时可以用；
+!                多个环带或 T、S 一起时符号相反的偏差会互相抵消，所以生成器不用它。
+!
+!   逐项偏差 ^SC_E(k)，k = ((环带号 - 1) * 2 + 方向 - 1) * 12 + 波长号，方向 1 = T、2 = S：
+!     E = d(w) × SQRTF(波长数 × 波长权重占比 × 环带权重占比 × 方向占比) × 折算系数
+!     方向占比：轴上 T = 1、S = 0（轴上两个方向相同，只算一次）；轴外两个方向各 1/2；只算一个方向时那个方向 = 1。
+!     所有项的平方和 = 波长数 × (wsel = 0 的返回值)²，所以两种写法管的是同一个量，逐项写法没有抵消。
+!
+!   轴外视场的折算（^SC_NORM = 1）：
+!     渐晕大的视场，子午光束的会聚角小，同样的横向弥散对应的纵向离焦更大。直接用纵向量，
+!     各视场同权时边缘视场会被放大（一只 F1.8 定焦的最大视场：会聚角是轴上的 0.56 倍）。
+!     打开后，轴外的偏差乘上 (这一对光线的半会聚角正切) / (轴上标称值 s/SQRT(1-s²)，s = ρ/(2 FNO))，
+!     相当于换算成"轴上同样横向弥散对应的纵向量"。轴上视场不折算，数值仍然等于 LSA 图。
+!
+!   全局设置（主宏在 AUT 之前赋值）：
+!     ^SC_NZ           环带个数（1..6）
+!     ^SC_RHO(i)       第 i 个环带的相对光瞳高度（0 < ρ <= 1；<= 0 的环带跳过）。"末端收拢"= 1；0.7 带 = 0.7071
+!     ^SC_ZW(i)        第 i 个环带的权重
+!     ^SC_WMODE        波长权重：0 = 各波长一样重（LSA 图上看到的就是这个）   1 = 用镜头的 WTW
+!     ^SC_TS           轴外视场：0 = T 和 S 都算   1 = 只算 T   2 = 只算 S
+!     ^SC_NORM         轴外视场：1 = 按会聚角折算到轴上（见上）   0 = 直接用纵向量
+!   诊断输出（每次调用都刷新，SPHCHR_REPORT.SEQ 用）：
+!     ^SC_ZT(i, w)  ^SC_ZS(i, w)   第 i 个环带、第 w 个波长的 zT / zS [mm]（没有折算；没算的方向是 0）
+!     ^SC_DT(i)     ^SC_DS(i)      第 i 个环带上各波长 zT / zS 的 RMS 离散 [mm]（没有折算）
+!     ^SC_FT(i)     ^SC_FS(i)      第 i 个环带的折算系数（轴上或 ^SC_NORM = 0 时是 1）
+!     ^SC_E(k)                      逐项偏差（见上）
+!     ^SC_AX                        1 = 这个视场按轴上处理（每个波长只追 1 条光线）
+!     ^SC_BAD                       追迹失败的光线数。失败的波长不进平均值，它的偏差按 0.1 mm 计
+!                                   （AUT 的试探步把光线推出镜头时惩罚变大而不是变小）；主光线追不过去时所有波长都按失败算。
+!
+!   实现：每个视场用 RAYRSI 追参考波长的主光线，标定"光瞳坐标 → 物方光线"的线性关系
+!   （无穷远物只要这一条；有限远物再追 (0.5,0)、(0,0.5) 两条），其余光线用 RAYTRA：只给像面上的 X Y Z L M N，
+!   结果走数组、不进数据库，比 RAYSIN 快几倍，追不过去时也不往列表里打印报错。不检查通光口径。
+!   FCT 的局部变量在两次调用之间不清零，用到的累加量都显式赋初值。
+!   RAYRSI / RAYTRA 不在手册的"非线程安全"清单里；GBL 变量每个线程各有一份，所以结果数组只在同一线程里有效，
+!   优化结束后要看数值得在宏里再调用一次（SPHCHR_REPORT 就是这么做的）。
+!   适用：共轴系统、视场在 Y 方向（X 视场分量为 0）、普通光瞳方式（没有 WID）；波长数 <= 12。
+!   像面可以是曲面（光线先延长到像面顶点的切平面）。
+!   速度：轴上 1 个环带、5 个波长 = 1 次 RAYRSI + 5 次 RAYTRA；轴外每个环带每个波长 3 次 RAYTRA。
+! ============================================================================
+
+FCT @SPHCHR(NUM ^fld, NUM ^zm, NUM ^wsel)
+    GBL NUM ^SC_NZ ^SC_RHO(6) ^SC_ZW(6) ^SC_WMODE ^SC_TS ^SC_NORM
+    GBL NUM ^SC_ZT(6,12) ^SC_ZS(6,12) ^SC_DT(6) ^SC_DS(6) ^SC_FT(6) ^SC_FS(6) ^SC_E(144) ^SC_AX ^SC_BAD
+    NUM ^rin(4) ^tin(4) ^tout(8) ^ww(12) ^okw(12) ^dsum(12) ^zwe(6)
+    NUM ^f ^z ^nw ^wr ^w ^i ^k ^k0 ^nz ^ok ^ax ^bad ^cf
+    NUM ^vuy ^vly ^vux ^vlx ^cx ^cy ^hx ^hy
+    NUM ^t ^zj ^xc ^yc ^txc ^tyc ^pax ^pay ^pbx ^pby ^tax ^tay ^tbx ^tby
+    NUM ^rho ^px ^py ^xt ^yt ^tx ^ty
+    NUM ^yu ^tu ^yl ^tl ^xr ^sr ^sra ^den ^zt ^zs
+    NUM ^sw ^swa ^zsum ^pen ^mt ^ms ^vt ^vs ^dt ^ds ^g ^acc ^cnt ^wt ^wsv ^at ^as ^rat ^ras ^res
+    NUM ^ct ^cs ^c0 ^s0 ^ft ^fs ^fno
+
+    ^pen == 0.1
+    ^f == ^fld
+    ^z == ^zm
+    IF (^z < 1) OR (^z > (NUM Z))
+        ^z == 1
+    END IF
+    IF (^f < 1) OR (^f > (NUM F))
+        ^f == 1
+    END IF
+    ^nw == (NUM W)
+    IF ^nw > 12
+        ^nw == 12
+    END IF
+    ^wr == (REF Z^z)
+    ^nz == ^SC_NZ
+    IF ^nz < 1
+        ^nz == 1
+    END IF
+    IF ^nz > 6
+        ^nz == 6
+    END IF
+    ^bad == 0
+
+    ! ---- 波长权重（全是 0 时按一样重算）----
+    ^swa == 0
+    FOR ^w 1 ^nw
+        ^ww(^w) == 1
+        IF ^SC_WMODE = 1
+            ^ww(^w) == (WTW W^w Z^z)
+        END IF
+        ^swa == ^swa + ^ww(^w)
+        ^dsum(^w) == 0
+    END FOR
+    IF ^swa <= 0
+        FOR ^w 1 ^nw
+            ^ww(^w) == 1
+        END FOR
+        ^swa == ^nw
+    END IF
+
+    ! ---- 环带权重：ρ <= 0 或权重 <= 0 的环带不算 ----
+    ^zsum == 0
+    FOR ^i 1 ^nz
+        ^zwe(^i) == 0
+        IF (^SC_RHO(^i) > 0) AND (^SC_ZW(^i) > 0)
+            ^zwe(^i) == ^SC_ZW(^i)
+        END IF
+        ^zsum == ^zsum + ^zwe(^i)
+    END FOR
+    ^k0 == ^nz * 24
+    FOR ^k 1 ^k0
+        ^SC_E(^k) == 0
+    END FOR
+
+    ! ---- 渐晕后光瞳的中心和半宽（未渐晕光瞳的归一化坐标）----
+    ^vuy == (VUY F^f Z^z)
+    ^vly == (VLY F^f Z^z)
+    ^vux == (VUX F^f Z^z)
+    ^vlx == (VLX F^f Z^z)
+    ^cy == (^vly - ^vuy) / 2
+    ^hy == 1 - (^vuy + ^vly) / 2
+    ^cx == (^vlx - ^vux) / 2
+    ^hx == 1 - (^vux + ^vlx) / 2
+
+    ! ---- 标定：参考波长的主光线；物方光线对光瞳坐标是线性的 ----
+    ^rin(1) == 0
+    ^rin(2) == 0
+    ^rin(3) == 0
+    ^rin(4) == 0
+    ^cf == 0
+    ^ax == 0
+    ^ok == RAYRSI(^z, ^wr, ^f, 0, ^rin)
+    IF ^ok <> 0
+        ^cf == 1
+        ^bad == ^bad + 1
+    END IF
+    IF ^cf = 0
+        ^t == (N S0)
+        ^txc == (L S0) / ^t
+        ^tyc == (M S0) / ^t
+        ^zj == (Z S1)
+        ^xc == (X S1) - ^zj * ^txc
+        ^yc == (Y S1) - ^zj * ^tyc
+        ! 主光线落在像面中心 = 轴上视场：zT = zS，上下光线对称，每个波长只追一条
+        IF (ABSF((Y SI)) + ABSF((X SI)) < 1.0E-9) AND (ABSF(^cy) + ABSF(^cx) < 1.0E-9) AND (ABSF(^hx - ^hy) < 1.0E-9)
+            ^ax == 1
+        END IF
+        IF (THI S0 Z^z) >= 1.0E9
+            ! 无穷远物：同一视场的光线互相平行，光瞳坐标 1 对应入瞳半径，不用再追标定光线
+            ^pax == (EPD Z^z) / 2
+            ^pay == 0
+            ^pbx == 0
+            ^pby == ^pax
+            ^tax == 0
+            ^tay == 0
+            ^tbx == 0
+            ^tby == 0
+        ELS
+            ^rin(1) == 0.5
+            ^ok == RAYRSI(^z, ^wr, ^f, 0, ^rin)
+            IF ^ok <> 0
+                ^cf == 1
+                ^bad == ^bad + 1
+            ELS
+                ^t == (N S0)
+                ^zj == (Z S1)
+                ^tax == 2 * ((L S0) / ^t - ^txc)
+                ^tay == 2 * ((M S0) / ^t - ^tyc)
+                ^pax == 2 * ((X S1) - ^zj * (L S0) / ^t - ^xc)
+                ^pay == 2 * ((Y S1) - ^zj * (M S0) / ^t - ^yc)
+            END IF
+            ^rin(1) == 0
+            ^rin(2) == 0.5
+            ^ok == RAYRSI(^z, ^wr, ^f, 0, ^rin)
+            IF ^ok <> 0
+                ^cf == 1
+                ^bad == ^bad + 1
+            ELS
+                ^t == (N S0)
+                ^zj == (Z S1)
+                ^tbx == 2 * ((L S0) / ^t - ^txc)
+                ^tby == 2 * ((M S0) / ^t - ^tyc)
+                ^pbx == 2 * ((X S1) - ^zj * (L S0) / ^t - ^xc)
+                ^pby == 2 * ((Y S1) - ^zj * (M S0) / ^t - ^yc)
+            END IF
+        END IF
+    END IF
+
+    ! ---- 方向：轴上只算 T（S 相同）；轴外按 ^SC_TS ----
+    ^wt == 1
+    ^wsv == 0
+    IF ^ax = 0
+        ^wsv == 1
+        IF ^SC_TS = 1
+            ^wsv == 0
+        END IF
+        IF ^SC_TS = 2
+            ^wt == 0
+        END IF
+    END IF
+    ^at == ^wt / (^wt + ^wsv)
+    ^as == ^wsv / (^wt + ^wsv)
+    ^rat == SQRTF(^at)
+    ^ras == SQRTF(^as)
+    ^fno == 0
+    IF (^SC_NORM = 1) AND (^ax = 0)
+        ^fno == (FNO Z^z)
+    END IF
+    ^acc == 0
+    ^cnt == 0
+
+    ! ========================== 逐环带 ==========================
+    FOR ^i 1 ^nz
+        ^rho == ^SC_RHO(^i)
+        ^sw == 0
+        ^mt == 0
+        ^ms == 0
+        ^ct == 0
+        ^cs == 0
+        ^vt == 0
+        ^vs == 0
+        ^ft == 1
+        ^fs == 1
+        IF ^zwe(^i) > 0
+            FOR ^w 1 ^nw
+                ^okw(^w) == 1 - ^cf
+                ^zt == 0
+                ^zs == 0
+                ^den == 0
+                ^sra == 0
+                IF (^okw(^w) = 1) AND (^wt > 0)
+                    ! 上光线 (0, +ρ)
+                    ^px == ^cx
+                    ^py == ^cy + ^rho * ^hy
+                    ^tin(1) == ^xc + ^px * ^pax + ^py * ^pbx
+                    ^tin(2) == ^yc + ^px * ^pay + ^py * ^pby
+                    ^tin(3) == ^txc + ^px * ^tax + ^py * ^tbx
+                    ^tin(4) == ^tyc + ^px * ^tay + ^py * ^tby
+                    ^ok == RAYTRA(^z, ^w, 0, ^tin, ^tout)
+                    IF ^ok <> 0
+                        ^okw(^w) == 0
+                    ELS
+                        ^tu == ^tout(5) / ^tout(6)
+                        ^yu == ^tout(2) - ^tout(3) * ^tu
+                    END IF
+                    IF ^ax = 1
+                        ! 轴上：下光线是上光线的镜像
+                        ^yl == -^yu
+                        ^tl == -^tu
+                    ELS
+                        ! 下光线 (0, -ρ)
+                        ^py == ^cy - ^rho * ^hy
+                        ^tin(1) == ^xc + ^px * ^pax + ^py * ^pbx
+                        ^tin(2) == ^yc + ^px * ^pay + ^py * ^pby
+                        ^tin(3) == ^txc + ^px * ^tax + ^py * ^tbx
+                        ^tin(4) == ^tyc + ^px * ^tay + ^py * ^tby
+                        ^ok == RAYTRA(^z, ^w, 0, ^tin, ^tout)
+                        IF ^ok <> 0
+                            ^okw(^w) == 0
+                        ELS
+                            ^tl == ^tout(5) / ^tout(6)
+                            ^yl == ^tout(2) - ^tout(3) * ^tl
+                        END IF
+                    END IF
+                    IF ^okw(^w) = 1
+                        ^den == ^tu - ^tl
+                        IF ABSF(^den) < 1.0E-12
+                            ^okw(^w) == 0
+                        ELS
+                            ^zt == -(^yu - ^yl) / ^den
+                        END IF
+                    END IF
+                END IF
+                IF (^okw(^w) = 1) AND (^wsv > 0)
+                    ! 弧矢光线 (ρ, 0)
+                    ^px == ^cx + ^rho * ^hx
+                    ^py == ^cy
+                    ^tin(1) == ^xc + ^px * ^pax + ^py * ^pbx
+                    ^tin(2) == ^yc + ^px * ^pay + ^py * ^pby
+                    ^tin(3) == ^txc + ^px * ^tax + ^py * ^tbx
+                    ^tin(4) == ^tyc + ^px * ^tay + ^py * ^tby
+                    ^ok == RAYTRA(^z, ^w, 0, ^tin, ^tout)
+                    IF ^ok <> 0
+                        ^okw(^w) == 0
+                    ELS
+                        ^sr == ^tout(4) / ^tout(6)
+                        ^xr == ^tout(1) - ^tout(3) * ^sr
+                        IF ABSF(^sr) < 1.0E-12
+                            ^okw(^w) == 0
+                        ELS
+                            ^zs == -^xr / ^sr
+                            ^sra == ABSF(^sr)
+                        END IF
+                    END IF
+                END IF
+                IF ^ax = 1
+                    ^zs == ^zt
+                END IF
+                ^SC_ZT(^i,^w) == ^zt
+                ^SC_ZS(^i,^w) == ^zs
+                IF ^okw(^w) = 1
+                    ^sw == ^sw + ^ww(^w)
+                    ^mt == ^mt + ^ww(^w) * ^zt
+                    ^ms == ^ms + ^ww(^w) * ^zs
+                    ^ct == ^ct + ^ww(^w) * ABSF(^den) / 2
+                    ^cs == ^cs + ^ww(^w) * ^sra
+                ELS
+                    ^bad == ^bad + 1
+                END IF
+            END FOR
+
+            ! 轴外视场的折算系数：这一对光线的半会聚角正切 / 轴上的标称值
+            IF (^fno > 0) AND (^sw > 0)
+                ^s0 == ^rho / (2 * ^fno)
+                IF ^s0 > 0.95
+                    ^s0 == 0.95
+                END IF
+                ^c0 == ^s0 / SQRTF(1 - ^s0 * ^s0)
+                IF (^wt > 0) AND (^ct > 0)
+                    ^ft == ^ct / ^sw / ^c0
+                END IF
+                IF (^wsv > 0) AND (^cs > 0)
+                    ^fs == ^cs / ^sw / ^c0
+                END IF
+            END IF
+
+            ! 这个环带上各波长相对加权平均的偏差
+            IF ^sw > 0
+                ^mt == ^mt / ^sw
+                ^ms == ^ms / ^sw
+            END IF
+            ^k0 == (^i - 1) * 24
+            FOR ^w 1 ^nw
+                ^g == SQRTF(^nw * ^ww(^w) / ^swa * ^zwe(^i) / ^zsum)
+                IF ^okw(^w) = 1
+                    ^dt == ^SC_ZT(^i,^w) - ^mt
+                    ^ds == ^SC_ZS(^i,^w) - ^ms
+                    ^vt == ^vt + ^ww(^w) * ^dt * ^dt
+                    ^vs == ^vs + ^ww(^w) * ^ds * ^ds
+                    ^SC_E(^k0 + ^w) == ^g * ^rat * ^ft * ^dt
+                    ^SC_E(^k0 + 12 + ^w) == ^g * ^ras * ^fs * ^ds
+                    ^dsum(^w) == ^dsum(^w) + ^zwe(^i) * (^at * ^ft * ^dt + ^as * ^fs * ^ds)
+                ELS
+                    ! 追不过去的波长按偏差 ^pen 计（不再乘折算系数）
+                    ^vt == ^vt + ^ww(^w) * ^pen * ^pen / (^ft * ^ft)
+                    ^vs == ^vs + ^ww(^w) * ^pen * ^pen / (^fs * ^fs)
+                    ^SC_E(^k0 + ^w) == ^g * ^rat * ^pen
+                    ^SC_E(^k0 + 12 + ^w) == ^g * ^ras * ^pen
+                    ^dsum(^w) == ^dsum(^w) + ^zwe(^i) * ^pen
+                END IF
+            END FOR
+            ^vt == ^vt / ^swa
+            ^vs == ^vs / ^swa
+            ^acc == ^acc + ^zwe(^i) * (^at * ^ft * ^ft * ^vt + ^as * ^fs * ^fs * ^vs)
+            ^cnt == ^cnt + ^zwe(^i)
+        END IF
+        ^SC_FT(^i) == ^ft
+        ^SC_FS(^i) == ^fs
+        ^SC_DT(^i) == SQRTF(^vt)
+        ^SC_DS(^i) == SQRTF(^vs)
+    END FOR
+
+    ^SC_AX == ^ax
+    ^SC_BAD == ^bad
+    ^res == 0
+    IF ^cnt > 0
+        ^res == SQRTF(^acc / ^cnt)
+        IF (^wsel >= 1) AND (^wsel <= ^nw)
+            ^res == ^dsum(^wsel) / ^cnt
+        END IF
+        IF (^wsel <= -1) AND (^wsel >= -144)
+            ^res == ^SC_E(-^wsel)
+        END IF
+    END IF
+END FCT ^res
+
+! ============================================================================
+! @SPHCHRA(zm)   一次算完 ^SC_FLD(1..^SC_NF) 里的所有视场，结果放进全局数组：
+!     ^SC_D(i, k)   第 i 个视场的逐项偏差（= 该视场的 ^SC_E(k)，k 的排法见上面的文件头）
+!     ^SC_R(i)      第 i 个视场的 RMS 离散（同 @SPHCHR 的 wsel = 0）
+!     ^SC_FAX(i)    1 = 第 i 个视场按轴上处理（它的 S 项恒为 0，不用加约束）
+!   返回各视场 RMS 离散的均方根。
+!   逐项写法：每个视场、每个环带、每个方向、每个波长各一条软约束。逐条调用 @SPHCHR 的话同一个视场的光线
+!   要重复追很多遍，所以 AUT 里用一条只显示、不约束的 UDC 带着它算一次（和官方 SDERIVF / MTF_1FLD / @FIFTH
+!   例子里用 DSP 驱动全局数组的写法相同），其余约束只读数组：
+!       @SPHRUN == @SPHCHRA(1)
+!       DSP @SPHRUN
+!       @SPHT_F1_Z1_W1 == ^SC_D(1,1)
+!       @SPHT_F1_Z1_W1 = 0
+!       WTC w
+!   @SPHRUN 必须写在读数组的约束前面（Macro-PLUS 手册："must be used in a UDC (typically display only)
+!   prior to any reference to the global variables they define"）。
+!   已核对：和逐条写 @X == @SPHCHR(f, z, -k) 的写法相比，多线程（MPP 14）下 10 轮优化的误差函数逐位相同。
+! ============================================================================
+FCT @SPHCHRA(NUM ^zm)
+    GBL NUM ^SC_NF ^SC_FLD(12) ^SC_D(12,144) ^SC_R(12) ^SC_FAX(12) ^SC_E(144) ^SC_AX ^SC_NZ
+    NUM ^i ^k ^v ^a ^n ^nk ^nf ^res
+
+    ^nf == ^SC_NF
+    IF ^nf > 12
+        ^nf == 12
+    END IF
+    ^nk == ^SC_NZ
+    IF ^nk < 1
+        ^nk == 1
+    END IF
+    IF ^nk > 6
+        ^nk == 6
+    END IF
+    ^nk == ^nk * 24
+    ^a == 0
+    ^n == 0
+    FOR ^i 1 ^nf
+        ^v == @SPHCHR(^SC_FLD(^i), ^zm, 0)
+        ^SC_R(^i) == ^v
+        ^SC_FAX(^i) == ^SC_AX
+        FOR ^k 1 ^nk
+            ^SC_D(^i,^k) == ^SC_E(^k)
+        END FOR
+        ^a == ^a + ^v * ^v
+        ^n == ^n + 1
+    END FOR
+    ^res == 0
+    IF ^n > 0
+        ^res == SQRTF(^a / ^n)
+    END IF
+END FCT ^res
