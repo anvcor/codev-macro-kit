@@ -24,7 +24,7 @@
 !                用法 1（惩罚）：  @SC1 == @SPHCHR(1, 1, 0) ; @SC1 = 0 ; WTC w     贡献 = (w * 1000 * 返回值)^2
 !                用法 2（上限）：  @SC1 == @SPHCHR(1, 1, 0) ; @SC1 < 0.005         各波长焦点的 RMS 离散 < 5 微米
 !                注意它在 0 附近斜率不连续（手册提醒避免 SQRTF(a**2) 这类写法），做软约束时收敛不如下面的逐项写法。
-!     wsel = -k  返回逐项偏差数组的第 k 项 ^SC_E(k)（带符号）。逐项写法见 @SPHCHRA。
+!     wsel = -k  返回逐项偏差数组的第 k 项 ^SC_E(k)（带符号；k 超出当前环带数的范围时返回 0）。逐项写法见 @SPHCHRA。
 !     wsel = k   （1..波长数）返回第 k 个波长的 d，对环带、T / S 取平均。只有 1 个环带、只看轴上时可以用；
 !                多个环带或 T、S 一起时符号相反的偏差会互相抵消，所以生成器不用它。
 !
@@ -52,8 +52,10 @@
 !     ^SC_FT(i)     ^SC_FS(i)      第 i 个环带的折算系数（轴上或 ^SC_NORM = 0 时是 1）
 !     ^SC_E(k)                      逐项偏差（见上）
 !     ^SC_AX                        1 = 这个视场按轴上处理（每个波长只追 1 条光线）
-!     ^SC_BAD                       追迹失败的光线数。失败的波长不进平均值，它的偏差按 0.1 mm 计
-!                                   （AUT 的试探步把光线推出镜头时惩罚变大而不是变小）；主光线追不过去时所有波长都按失败算。
+!     ^SC_BAD                       追迹失败的项数（一个环带的一个波长算一项，主光线和标定光线各算一项）。
+!                                   失败的波长不进平均值，它的偏差按"焦距的 1%（不小于 0.1 mm）"计：只要真实偏差比这个数小，
+!                                   AUT 的试探步把光线推出镜头时这一项就变大而不是变小（真实偏差更大时不保证）。
+!                                   主光线追不过去时所有波长都按失败算。
 !
 !   实现：每个视场用 RAYRSI 追参考波长的主光线，标定"光瞳坐标 → 物方光线"的线性关系
 !   （无穷远物只要这一条；有限远物再追 (0.5,0)、(0,0.5) 两条），其余光线用 RAYTRA：只给像面上的 X Y Z L M N，
@@ -61,7 +63,8 @@
 !   FCT 的局部变量在两次调用之间不清零，用到的累加量都显式赋初值。
 !   RAYRSI / RAYTRA 不在手册的"非线程安全"清单里；GBL 变量每个线程各有一份，所以结果数组只在同一线程里有效，
 !   优化结束后要看数值得在宏里再调用一次（SPHCHR_REPORT 就是这么做的）。
-!   适用：共轴系统、视场在 Y 方向（X 视场分量为 0）、普通光瞳方式（没有 WID）；波长数 <= 12。
+!   适用：共轴系统、视场在 Y 方向（X 视场分量为 0）、普通光瞳方式（没有 WID）；波长数 <= 12（多出来的不算）。
+!   fld / zm 超出镜头的范围时按 1 算，不报错——调用的一方自己保证（生成器在 AUT 之前检查视场清单）。
 !   像面可以是曲面（光线先延长到像面顶点的切平面）。
 !   速度：轴上 1 个环带、5 个波长 = 1 次 RAYRSI + 5 次 RAYTRA；轴外每个环带每个波长 3 次 RAYTRA。
 ! ============================================================================
@@ -76,13 +79,20 @@ FCT @SPHCHR(NUM ^fld, NUM ^zm, NUM ^wsel)
     NUM ^rho ^px ^py ^xt ^yt ^tx ^ty
     NUM ^yu ^tu ^yl ^tl ^xr ^sr ^sra ^den ^zt ^zs
     NUM ^sw ^swa ^zsum ^pen ^mt ^ms ^vt ^vs ^dt ^ds ^g ^acc ^cnt ^wt ^wsv ^at ^as ^rat ^ras ^res
-    NUM ^ct ^cs ^c0 ^s0 ^ft ^fs ^fno
+    NUM ^ct ^cs ^c0 ^s0 ^ft ^fs ^fno ^ex ^ey
 
-    ^pen == 0.1
     ^f == ^fld
     ^z == ^zm
     IF (^z < 1) OR (^z > (NUM Z))
         ^z == 1
+    END IF
+    ! 追不过去的波长按这个偏差计：焦距的 1%，不小于 0.1、不大于 10
+    ^pen == 0.01 * ABSF((EFL Z^z))
+    IF ^pen < 0.1
+        ^pen == 0.1
+    END IF
+    IF ^pen > 10
+        ^pen == 10
     END IF
     IF (^f < 1) OR (^f > (NUM F))
         ^f == 1
@@ -176,7 +186,16 @@ FCT @SPHCHR(NUM ^fld, NUM ^zm, NUM ^wsel)
             ^tbx == 0
             ^tby == 0
         ELS
-            ^rin(1) == 0.5
+            ! 标定用的两条光线取在渐晕后的光瞳里面（离主光线 0.3 个半宽），免得它们自己追不过去
+            ^ex == 0.3 * ^hx
+            IF ^ex <= 0
+                ^ex == 0.3
+            END IF
+            ^ey == 0.3 * (1 - ^vuy)
+            IF ^ey <= 0
+                ^ey == 0.3
+            END IF
+            ^rin(1) == ^ex
             ^ok == RAYRSI(^z, ^wr, ^f, 0, ^rin)
             IF ^ok <> 0
                 ^cf == 1
@@ -184,13 +203,13 @@ FCT @SPHCHR(NUM ^fld, NUM ^zm, NUM ^wsel)
             ELS
                 ^t == (N S0)
                 ^zj == (Z S1)
-                ^tax == 2 * ((L S0) / ^t - ^txc)
-                ^tay == 2 * ((M S0) / ^t - ^tyc)
-                ^pax == 2 * ((X S1) - ^zj * (L S0) / ^t - ^xc)
-                ^pay == 2 * ((Y S1) - ^zj * (M S0) / ^t - ^yc)
+                ^tax == ((L S0) / ^t - ^txc) / ^ex
+                ^tay == ((M S0) / ^t - ^tyc) / ^ex
+                ^pax == ((X S1) - ^zj * (L S0) / ^t - ^xc) / ^ex
+                ^pay == ((Y S1) - ^zj * (M S0) / ^t - ^yc) / ^ex
             END IF
             ^rin(1) == 0
-            ^rin(2) == 0.5
+            ^rin(2) == ^ey
             ^ok == RAYRSI(^z, ^wr, ^f, 0, ^rin)
             IF ^ok <> 0
                 ^cf == 1
@@ -198,10 +217,10 @@ FCT @SPHCHR(NUM ^fld, NUM ^zm, NUM ^wsel)
             ELS
                 ^t == (N S0)
                 ^zj == (Z S1)
-                ^tbx == 2 * ((L S0) / ^t - ^txc)
-                ^tby == 2 * ((M S0) / ^t - ^tyc)
-                ^pbx == 2 * ((X S1) - ^zj * (L S0) / ^t - ^xc)
-                ^pby == 2 * ((Y S1) - ^zj * (M S0) / ^t - ^yc)
+                ^tbx == ((L S0) / ^t - ^txc) / ^ey
+                ^tby == ((M S0) / ^t - ^tyc) / ^ey
+                ^pbx == ((X S1) - ^zj * (L S0) / ^t - ^xc) / ^ey
+                ^pby == ((Y S1) - ^zj * (M S0) / ^t - ^yc) / ^ey
             END IF
         END IF
     END IF
@@ -373,6 +392,11 @@ FCT @SPHCHR(NUM ^fld, NUM ^zm, NUM ^wsel)
             ^vs == ^vs / ^swa
             ^acc == ^acc + ^zwe(^i) * (^at * ^ft * ^ft * ^vt + ^as * ^fs * ^fs * ^vs)
             ^cnt == ^cnt + ^zwe(^i)
+        ELS
+            FOR ^w 1 ^nw
+                ^SC_ZT(^i,^w) == 0
+                ^SC_ZS(^i,^w) == 0
+            END FOR
         END IF
         ^SC_FT(^i) == ^ft
         ^SC_FS(^i) == ^fs
@@ -388,8 +412,11 @@ FCT @SPHCHR(NUM ^fld, NUM ^zm, NUM ^wsel)
         IF (^wsel >= 1) AND (^wsel <= ^nw)
             ^res == ^dsum(^wsel) / ^cnt
         END IF
-        IF (^wsel <= -1) AND (^wsel >= -144)
-            ^res == ^SC_E(-^wsel)
+        IF ^wsel <= -1
+            ^res == 0
+            IF -^wsel <= ^nz * 24
+                ^res == ^SC_E(-^wsel)
+            END IF
         END IF
     END IF
 END FCT ^res

@@ -173,8 +173,8 @@ export const CASES = [
     project: { name: 'T25SCA' },
     modules: { sphchr: { on: true, p: { fields: 'all', norm: false } } },
     expect: [
-      ['^SC_NF == 0', true], ['^SC_NF == ^FMAX', true], ['^SC_FLD(^sc_i) == ^sc_i', true],
-      ['FOR ^sc_i 1 ^SC_NF', true], ['^SC_NORM == 0', true], ['^SC_FLD(1) == 1', false],
+      ['^SC_NF == 0', true], ['^SC_NF == ^FMAX', true], ['^SC_FLD(^sc_i) == ^sc_i', true], ['IF ^SC_NF = 0', true], ['is not in this lens', true],
+      ['FOR ^sc_i 1 ^SC_NF', true], ['^SC_NORM == 0', true], ['^SC_FLD(2) ==', false],
     ],
   },
   {

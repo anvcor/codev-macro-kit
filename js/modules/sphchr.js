@@ -54,7 +54,7 @@ export default {
   title: '色球差收拢（LSA 各波长拢到一起）',
   summary: '指定光瞳环带（默认光瞳边缘）上，各波长的纵向焦点相对平均值的偏差作惩罚；轴上就是 LSA 图末端收拢，也可以加轴外视场或全部视场。权重 0 = 关。',
   category: 'constraints',
-  version: '1.2.0',
+  version: '1.2.1',
   defaultOn: false,
   libs: ['SPHCHRDEF.SEQ', 'SPHCHR_DEF.SEQ', 'SPHCHR_REPORT.SEQ'],
   params: [
@@ -66,8 +66,8 @@ export default {
         { value: 'max', label: '每个视场的 RMS 离散 < 上限（硬约束）' },
       ],
     },
-    { key: 'wt', label: '权重 sc_wt', type: 'number', default: 0.1, step: 0.01, showIf: { form: ['wave', 'rms'] }, help: '贡献 = (权重×1000×偏差 mm)²，对视场取平均（视场多了不用改权重）。一只 F1.8 定焦的 30 轮短试跑，只管轴上：0.1 → 末端离散 −25%，像质项 +9%。0 = 关' },
-    { key: 'max', label: 'RMS 离散上限 (mm)', type: 'number', default: 0.01, step: 0.001, showIf: { form: 'max' }, help: '各波长焦点相对平均值的 RMS；0 = 关' },
+    { key: 'wt', label: '权重 sc_wt', type: 'number', default: 0.1, step: 0.01, showIf: { form: ['wave', 'rms'] }, help: '贡献 = (权重×1000×偏差 mm)²，对视场取平均（视场多了不用改权重）。一只 F1.8 定焦（玻璃是变量）的 30 轮短试跑，只管轴上：0.1 → 末端离散 −25%，像质项 +9%，玻璃变化很大。0 = 关' },
+    { key: 'max', label: 'RMS 离散上限 (mm)', type: 'number', default: 0.01, step: 0.001, showIf: { form: 'max' }, help: '各波长焦点相对平均值的 RMS；0 = 关。轴外视场在"按会聚角折算"打开时比的是折算后的 RMS' },
     { key: 'fields', label: '视场', type: 'text', default: '1', help: '视场号，空格分开；max = 最大视场；all = 全部视场。只写 1 = 只管轴上（LSA 图）。例：1 5 max' },
     { key: 'norm', label: '轴外按光束会聚角折算', type: 'bool', default: true, help: '渐晕大的视场光束窄，同样的弥散对应的纵向离焦更大；折算后各视场按同样的横向弥散计，边缘视场不会被放大。轴上不受影响' },
     { key: 'zones', label: '相对光瞳高度', type: 'text', default: '1', help: '0~1，空格分开，最多 6 个。1 = 光瞳边缘（末端收拢）；0.7071 = 0.7 带。例：0.85 1' },
@@ -110,7 +110,11 @@ export default {
     const on = form === 'max' ? '^SC_MAX > 0' : '^sc_wt <> 0';
     const settings = [];
     if (form === 'max') {
-      settings.push('! 各波长纵向焦点的 RMS 离散上限 [mm]，0 = 关闭', `^SC_MAX == ${fmt(Number(p.max) || 0)}`);
+      settings.push(
+        '! 各波长纵向焦点的 RMS 离散上限 [mm]，0 = 关闭',
+        '! （轴外视场在折算打开时比的是折算后的 RMS：没折算的纵向量可以大到 1 / 折算系数 倍；要按原始纵向量设上限就把 ^SC_NORM 设成 0）',
+        `^SC_MAX == ${fmt(Number(p.max) || 0)}`,
+      );
     } else {
       settings.push(
         '! 权重，0 = 关闭。调大 = 各波长的焦点拢得更紧，其余像质让得更多',
@@ -141,25 +145,59 @@ export default {
       `^SC_NORM == ${p.norm === false ? 0 : 1}`,
     );
     if (fields.all) {
-      settings.push(`! 参与的视场：0 = 全部视场（运行时从镜头读，最多 ${MAXF} 个）`, '^SC_NF == 0');
+      settings.push(`! 参与的视场个数：0 = 全部视场（运行时从镜头读，最多 ${MAXF} 个）`, '^SC_NF == 0');
     } else {
-      settings.push('! 参与的视场（1 = 轴上）', `^SC_NF == ${fields.list.length}`);
+      settings.push('! 参与的视场个数和视场号（1 = 轴上；个数填 0 = 全部视场）。镜头里没有的视场、重复的视场运行时自动去掉', `^SC_NF == ${fields.list.length}`);
       fields.list.forEach((f, i) => settings.push(`^SC_FLD(${i + 1}) == ${f}`));
     }
 
-    const pre = ['! 定义函数、打印优化前各波长的纵向焦点表', `IF ${on}`, '   IN SPHCHRDEF', '   ^SC_NW == (NUM W)', '   IF ^SC_NW > 12', '      ^SC_NW == 12', '   END IF'];
-    if (fields.all) {
-      pre.push(
-        '   ^SC_NF == ^FMAX',
-        `   IF ^SC_NF > ${MAXF}`,
-        `      WRI Q"SPHCHR: 'd' fields but only the first ${MAXF} are constrained" ^SC_NF`,
-        `      ^SC_NF == ${MAXF}`,
-        '   END IF',
-        '   FOR ^sc_i 1 ^SC_NF',
-        '      ^SC_FLD(^sc_i) == ^sc_i',
-        '   END FOR',
-      );
-    }
+    const pre = [
+      '! 定义函数、整理视场清单、打印优化前各波长的纵向焦点表',
+      `IF ${on}`,
+      '   IN SPHCHRDEF',
+      '   ^SC_NW == (NUM W)',
+      '   IF ^SC_NW > 12',
+      `      WRI Q"SPHCHR: 'd' wavelengths but only the first 12 are used" ^SC_NW`,
+      '      ^SC_NW == 12',
+      '   END IF',
+      '   ! ^SC_NF = 0：全部视场',
+      '   IF ^SC_NF = 0',
+      '      ^SC_NF == ^FMAX',
+      `      IF ^SC_NF > ${MAXF}`,
+      `         WRI Q"SPHCHR: 'd' fields but only the first ${MAXF} are constrained" ^SC_NF`,
+      `         ^SC_NF == ${MAXF}`,
+      '      END IF',
+      '      FOR ^sc_i 1 ^SC_NF',
+      '         ^SC_FLD(^sc_i) == ^sc_i',
+      '      END FOR',
+      '   END IF',
+      '   ! 镜头里没有的视场去掉（函数会把它当成视场 1 来算）；重复的只留一个（max 和写明的视场号可能是同一个）',
+      '   ^sc_j == 0',
+      '   FOR ^sc_i 1 ^SC_NF',
+      '      ^sc_u == 1',
+      '      IF (^SC_FLD(^sc_i) < 1) OR (^SC_FLD(^sc_i) > ^FMAX)',
+      `         WRI Q"SPHCHR: field 'd' is not in this lens ('d' fields) - skipped" ^SC_FLD(^sc_i) ^FMAX`,
+      '         ^sc_u == 0',
+      '      END IF',
+      '      IF ^sc_j >= 1',
+      '         FOR ^sc_s 1 ^sc_j',
+      '            IF ^SC_FLD(^sc_s) = ^SC_FLD(^sc_i)',
+      '               ^sc_u == 0',
+      '            END IF',
+      '         END FOR',
+      '      END IF',
+      '      IF ^sc_u = 1',
+      '         ^sc_j == ^sc_j + 1',
+      '         ^SC_FLD(^sc_j) == ^SC_FLD(^sc_i)',
+      '      END IF',
+      '   END FOR',
+      '   ^SC_NF == ^sc_j',
+      '   IF ^SC_NF = 0',
+      '      WRI "SPHCHR: no valid field in the list - field 1 is used"',
+      '      ^SC_NF == 1',
+      '      ^SC_FLD(1) == 1',
+      '   END IF',
+    ];
     if (form !== 'max') pre.push('   ^sc_wte == ^sc_wt / SQRTF(^SC_NF)');
     if (form === 'wave') pre.push('   ! 先算一次：填好 ^SC_FAX（哪些视场是轴上视场，它们的弧矢项不加约束）', '   ^sc_k == @SPHCHRA(^SC_ZM)');
     pre.push('   IF ^sc_rep = 1', '      IN SPHCHR_REPORT', '   END IF', 'END IF');
@@ -170,7 +208,8 @@ export default {
     if (form === 'wave') {
       aut.push(
         '! >>> 色球差收拢（逐项）：每个视场、每个环带、每个方向、每个波长一条软约束，目标 0',
-        '!     值 = 该波长的纵向焦点 − 各波长平均；名字 @SPHT_F视场_Z环带_W波长（T 子午 / S 弧矢），运行时按镜头生成',
+        '!     值 = (该波长的纵向焦点 − 各波长平均) × 系数；名字 @SPHT_F视场_Z环带_W波长（T 子午 / S 弧矢），运行时按镜头生成',
+        '!     系数：只管轴上、1 个环带、各波长等权时 = 1；轴外含方向占比（T、S 各 0.707）和会聚角折算，多个环带含环带占比',
         '! @SPHRUN 只显示不约束：它每次把所有项算一遍放进 ^SC_D，下面各条只读数组，所以必须排在最前面',
         `IF ${on}`,
         '   @SPHRUN == @SPHCHRA(^SC_ZM)',

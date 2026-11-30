@@ -10,7 +10,7 @@
 !   ^SC_NZ ^SC_RHO ^SC_ZW ^SC_WMODE ^SC_TS ^SC_NORM    见 SPHCHR_DEF.SEQ 文件头
 ! 表里 T = 上下一对光线的交点（子午），S = 弧矢光线回到子午面处；spread = 各波长相对平均值的 RMS。
 ! 表里的焦点和 spread 都是没有折算的纵向量 [mm]；"cone factor" 是 ^SC_NORM = 1 时轴外视场乘的折算系数
-! （这一对光线的半会聚角 / 轴上标称值），约束用的数 = 折算后的 RMS。
+! （这一对光线的半会聚角 / 轴上标称值），约束用的数 = 折算后的 RMS。汇总行里的 raw T / S 和折算系数是第 1 个环带的。
 ! 视场多于 4 个时每个视场只打印汇总的一行，不打印焦点表（表太长；要看就把 ^SC_NF 临时改小）。
 ! 打印表格时临时把环带换成 5 个固定的，打印完恢复，不影响约束。
 ! ============================================================================
@@ -43,10 +43,10 @@ FOR ^k 1 ^SC_NF
    ^a == ^a + ^v * ^v
    ^n == ^n + 1
    IF ^SC_NF > 4
-      WRI Q"SPHCHR  F'2d'  RMS spread = '1.6d' mm   raw T '1.6d'  S '1.6d'   cone factor T '1.3d'  S '1.3d'   failed rays 'd'" ^f ^v ^SC_DT(1) ^SC_DS(1) ^SC_FT(1) ^SC_FS(1) ^SC_BAD
+      WRI Q"SPHCHR  F'2d'  RMS spread = '1.6d' mm   zone 1: raw T '1.6d'  S '1.6d'   cone factor T '1.3d'  S '1.3d'   failed items 'd'" ^f ^v ^SC_DT(1) ^SC_DS(1) ^SC_FT(1) ^SC_FS(1) ^SC_BAD
    ELS
       WRI " "
-      WRI Q"SPHCHR  F'd'   RMS spread of the focus over wavelengths = '1.6d' mm   (cone factor T '1.3d'  S '1.3d';  failed rays: 'd')" ^f ^v ^SC_FT(1) ^SC_FS(1) ^SC_BAD
+      WRI Q"SPHCHR  F'd'   RMS spread of the focus over wavelengths = '1.6d' mm   (zone 1 cone factor T '1.3d'  S '1.3d';  failed items: 'd')" ^f ^v ^SC_FT(1) ^SC_FS(1) ^SC_BAD
       ! 表格：5 个固定环带
       ^SC_NZ == 5
       ^SC_RHO(1) == 0.3
