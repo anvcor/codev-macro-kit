@@ -1,0 +1,50 @@
+! ============================================================================
+! TOL_GL_REPORT.SEQ
+! 调用一次 @TOL_GL 并打印每片玻璃的材料公差敏感度。
+! 用法：跑过优化宏(或 IN 过 TOLGLDEF 和 TOL_GL_SETUP)之后  IN TOL_GL_REPORT
+!
+! 各列：
+!   dn(s-r)     这片玻璃在最短波长和参考波长之间的折射率差（色散的大小）
+!   ax colour   这片玻璃自己贡献的初级轴向色差 (n_s - n_r)·P [mm]。各片相加 = 全系统的初级轴向色差；
+!               单片的值比总和大得越多，vd 公差越敏感（靠几片大色差正负对消）。
+!   lat colour  这片玻璃自己贡献的初级倍率色差 (n_s - n_r)·Q [mm]（最大视场）
+!   RS vd       色散公差 DLV 引起的 RMS 波前变化 [波数]，已扣掉轴向补偿器（调焦）和公共像移
+!   RS nd       折射率公差 DLN 引起的 RMS 波前变化 [波数]，同样已扣掉补偿
+! 和 TOR 对照：TOR 用 RMS 波前（FRE NO）时，RS 对应各条 DLV / DLN 的二次系数开方（各视场按 WTF 平均）。
+! 这里只带轴向补偿器、纯最小二乘，TOR 解补偿量时还顺带压低线性项，所以数值通常是 TOR 的 0.8~1.0 倍，各片的相对大小一致。
+! ============================================================================
+GBL NUM ^TG_NG ^TG_SF(40) ^TG_TN ^TG_TV ^TG_W(2) ^TG_FOCS ^TG_FOC2 ^TG_ZM ^TG_WR ^TG_WS ^TG_NF
+GBL NUM ^TG_RN(40) ^TG_RV(40) ^TG_CA(40) ^TG_CL(40) ^TG_SUMN ^TG_SUMV ^TG_TOT ^TG_BAD
+LCL NUM ^k ^j ^v ^sa ^sb ^sl
+LCL STR ^g
+
+^v == @TOL_GL(1)
+WRI " "
+WRI Q"TOL_GL  return value = '2.5d' waves   (index tolerance '1.5d' x strength '2.2d',  dispersion tolerance '1.4d' x strength '2.2d')" ^v ^TG_TN ^TG_W(1) ^TG_TV ^TG_W(2)
+IF ^TG_FOCS > 0
+   IF (^TG_FOC2 > 0) AND (^TG_FOC2 <> ^TG_FOCS)
+      WRI Q"   refocused by the thicknesses of S'd' and S'd' (two axial compensators)" ^TG_FOCS ^TG_FOC2
+   ELS
+      WRI Q"   refocused by the thickness of S'd'" ^TG_FOCS
+   END IF
+ELS
+   WRI "   refocused at the image surface"
+END IF
+IF ^TG_BAD > 0
+   WRI Q"   'd' of 'd' field(s) could not be traced and are left out" ^TG_BAD ^TG_NF
+END IF
+WRI "    #  surf  glass         dn(s-r)   ax colour   lat colour     RS vd     RS nd"
+^sa == 0
+^sb == 0
+^sl == 0
+FOR ^k 1 ^TG_NG
+   ^j == ^TG_SF(^k)
+   ^g == (GLA S^j)
+   WRI Q"  '3d'  S'2d'  'cccccccccccc' '1.5d'  '3.5d'   '3.5d'    '1.4d'    '1.4d'" ^k ^j ^g (IND S^j Z^TG_ZM W^TG_WS)-(IND S^j Z^TG_ZM W^TG_WR) ^TG_CA(^k) ^TG_CL(^k) ^TG_RV(^k) ^TG_RN(^k)
+   ^sa == ^sa + ^TG_CA(^k)
+   ^sb == ^sb + ABSF(^TG_CA(^k))
+   ^sl == ^sl + ^TG_CL(^k)
+END FOR
+WRI Q"   sum of axial colour '3.5d' mm   sum of absolute values '3.5d' mm   sum of lateral colour '3.5d' mm" ^sa ^sb ^sl
+WRI Q"   RSS over glasses:  vd '1.4d'   nd '1.4d'  waves" SQRTF(^TG_SUMV) SQRTF(^TG_SUMN)
+WRI " "

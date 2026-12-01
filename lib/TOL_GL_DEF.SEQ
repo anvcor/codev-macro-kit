@@ -1,0 +1,463 @@
+! ============================================================================
+! TOL_GL_DEF.SEQ
+! 只包含 @TOL_GL 的函数体定义。不要直接 IN 这个文件——请运行 TOLGLDEF.SEQ
+! （先 DRO FCT 再 IN 本文件，避免"重复定义"报错）。
+!
+! @TOL_GL(mode)   玻璃材料公差敏感度：每片玻璃的折射率公差（DLN）和色散公差（DLV）引起的 RMS 波前变化 [波数]
+!
+!   TOR 对材料公差用的波前导数 = 折射率变化 × 光线在这片玻璃里的几何光程 L_k（已和 AS_BUILT_ABC 的二次系数逐项核对）：
+!     DLN   各波长加同一个 dn
+!     DLV   dn(λ) = -DLV · (n_s - n_r) · g(λ)        g(λ) = (λ^-2 - λ_r^-2) / (λ_s^-2 - λ_r^-2)     r = 参考波长，s = 最短波长
+!           （CODE V 手册的定义：DLV 是色散的相对变化，不改参考波长的折射率）
+!
+!   算法：只追参考波长的实光线，其余波长用近轴系数的差值补上；轴向补偿器（调焦）只解一次联合最小二乘。
+!     波前(玻璃 k, 波长 w, 光线) =
+!        nd：       dn · [ L_k(光线) + dP_kw · ρ² + 2 dQ_kw · H · ρy ] / λ_w
+!        vd：       -DLV · (n_s - n_r) · g_w · L_k(光线) / λ_w
+!        补偿器 c： [ C_c(光线) + dF_cw · ρ² + 2 dG_cw · H · ρy ] / λ_w
+!     L_k = 实光线在第 k 片玻璃里的几何光程 = (OP Sj..j+1) / n；C_c = 调焦间隔之后的方向余弦（间隔厚度变化的波前导数）。
+!     dP、dQ、dF、dG = 该波长的近轴系数减去参考波长的：
+!        P_k = ( c_b h_b² - c_a h_a² + d u² ) / 2        Q_k = ( c_b h_b hb_b - c_a h_a hb_a + d u ub ) / 2
+!        F_c = -n u² / 2                                  G_c = -n u ub / 2          （补偿间隔里的折射率和斜率）
+!        h、u = 近轴边缘光线的高度、斜率；hb、ub = 近轴主光线的；a、b = 这片玻璃的前、后表面。
+!        (n_s - n_r) · P_k 就是这片玻璃自己贡献的初级轴向色差，(n_s - n_r) · Q_k 是它贡献的初级倍率色差。
+!     ρ、ρy = 未渐晕的光瞳坐标；H = 相对视场。
+!   为什么要这样：
+!     - 折射率误差引起的离焦几乎与波长无关，而用内部间隔调焦时各波长在这个间隔里的斜率不同（一只 F1.2 定焦：u² 差 12%），
+!       调焦本身带色差，公共调焦后会剩一份轴向色差——前组玻璃的 nd 敏感度主要是这一项（dF、dP 这两项管它）。
+!     - nd 调焦后剩下的单色部分是四阶以上的量，大光圈上三阶只能解释一半，所以直接读实光线的光程。
+!     - 有两个轴向补偿器时，它们除了调焦还能抵一部分色差，但动起来会带来单色的高阶像差；只有联合求解才能算对这个代价
+!       （只用近轴式会把 vd 算小一半）。
+!   每个视场：各向量先扣平均（各波长各自的平移），再分成"沿像移方向"和"垂直于像移方向"两部分。
+!     随波长不变的像移被公共像移吃掉；随波长变的像移（倍率色差）只能扣掉对波长的加权平均。
+!     各视场的内积按视场权重相加，所有视场、所有波长共用补偿量，2×2 最小二乘解出后剩下的方差开方 = 敏感度。
+!     多色权重 = WTW / λ²（TOR 的约定），波前以各自波长的波数计。
+!
+!   和 CODE V 的 AS_BUILT_ABC（TOR 用 RMS 波前）逐片玻璃核对，函数用默认的 3 个视场、27 条光线：
+!     一只 F1.8 定焦（12 片玻璃，两个轴向补偿器，缩成单组态比）：nd 相关 0.998、1.03 倍；vd 相关 0.997、0.89 倍
+!     一只 F1.2 定焦（14 片玻璃，一个内部间隔调焦）：            nd 相关 0.977、0.82 倍；vd 相关 0.998、0.93 倍
+!     和 CODE V 的差别来自补偿算法：TOR 解补偿量时还顺带压低线性项，这里是纯最小二乘。
+!     多组态镜头：TOR 的补偿器是所有组态共用的，这里只算一个组态，数值会比 TOR 小。
+!     只追轴上视场不行：倍率色差算不到，vd 会小很多。默认追轴上、中间、最大三个视场。
+!
+!   返回值：SQRTF( ^TG_W(1)² · Σk RS_nd² + ^TG_W(2)² · Σk RS_vd² )，单位波数。
+!   调用侧   @TOLGL == @TOL_GL(0) ; @TOLGL = 0 ; WTC w        贡献 = (w * 1000 * 返回值)^2
+!   mode : 目前不用，填 0。
+!
+!   需要的全局量由 TOL_GL_SETUP.SEQ 生成（玻璃清单、波长系数、光瞳求积点、视场），主宏只设：
+!     ^TG_TN   折射率公差 DLN（0 = 不算 nd）          ^TG_TV   色散公差 DLV，分数（0.003 = 0.3%；0 = 不算 vd）
+!     ^TG_W(1) nd 这一类的强度                         ^TG_W(2) vd 这一类的强度
+!     ^TG_FOCS 调焦用哪个面的厚度（0 = 像面）；要和公差宏的调焦补偿器一致
+!     ^TG_FOC2 第二个轴向补偿器的面号（公差宏里有两条 CMP DLT 时；0 = 没有）
+!     ^TG_NF ^TG_FLD(i)   追哪些视场的光线（^TG_NF = 0：自动取轴上、中间、最大三个视场）       ^TG_ZM   组态
+!     ^TG_S1 ^TG_S2       面范围（0 = 自动）
+!   诊断输出（每次调用都刷新，TOL_GL_REPORT.SEQ 负责打印）：
+!     ^TG_RN(k) ^TG_RV(k)     第 k 片玻璃的 RS_nd、RS_vd [波数]
+!     ^TG_CA(k) ^TG_CL(k)     第 k 片玻璃的初级轴向色差、倍率色差贡献 (n_s - n_r)·P、(n_s - n_r)·Q [mm]
+!     ^TG_SUMN ^TG_SUMV       Σ RS_nd²、Σ RS_vd²          ^TG_TOT 返回值
+!     ^TG_BAD                 追迹失败的视场数（失败的视场不进统计；全部失败时沿用上一次的值）
+!
+!   实现（为了快：AUT 每轮要调用几十到上百次）：
+!     - 近轴光线在函数里自己做 y-nu 追迹（数据库里的 HMY / UMY 一次约 5 微秒，逐片逐波长读太慢）。
+!       各波长的边缘光线起点相同；主光线 CODE V 是逐波长重新瞄准光阑中心的，这里用参考波长的起点追，
+!       再加上 α·边缘光线（α 让它过光阑中心），Q、G 是双线性的，所以 Q = Q' + α·P、G = G' + α·F。
+!     - 实光线用 RAYSIN（要读中间面的光程，不能用只给像面的 RAYTRA）。默认轴上视场 3 条、轴外 3 个环带 × 4 个方位 = 12 条
+!       （ρ² 上的高斯求积，光瞳取渐晕后的椭圆；环带数 ^TG_NR、方位数 ^TG_NA 可以在主宏里改，见 TOL_GL_SETUP.SEQ）。
+!       每个视场先用 RAYRSI 追一条主光线定物方坐标（有限远物再加一条），这两条比 RAYSIN 贵 3 倍多。
+!     - 内积、波长矩都用内置的矩阵函数算（ArrayMatrixMultiply 等），不逐元素写循环。
+!       每条光线一行，按 √权重 加权：列 1..40 = 各片玻璃的光程 n·L，41 = 常数，42 = 像移 m，43/44 = 两个补偿器，45 = ρ²，46 = H·ρy。
+!       每个视场：G = VᵀV；扣平均、扣像移都是减一个秩 1 的外积。
+!     - FCT 的局部变量在两次调用之间不清零，用到的累加量都显式清零。
+!   数组上限：面 <= 119 个，玻璃 <= 40 片，视场 <= 6 个，波长 <= 12 个，每个视场的光线 <= 20 条。
+!   只适用于共轴系统、视场在 Y 方向；近轴追迹只用顶点曲率和折射率（衍射面、菲涅尔面、反射面不支持）。
+!   玻璃是变量（虚构玻璃）时照样能算：折射率每次调用都从镜头里读。
+! ============================================================================
+
+FCT @TOL_GL(NUM ^mode)
+    GBL NUM ^TG_NG ^TG_SF(40) ^TG_TN ^TG_TV ^TG_W(2) ^TG_FOCS ^TG_FOC2 ^TG_ZM ^TG_STO
+    GBL NUM ^TG_NF ^TG_FLD(6) ^TG_FW(6)
+    GBL NUM ^TG_WR ^TG_WS ^TG_NW ^TG_GW(12) ^TG_SQ(12) ^TG_DM(12,12) ^TG_ONE(12,1)
+    GBL NUM ^TG_NR ^TG_RH(6) ^TG_RQ(6) ^TG_NA ^TG_AC(9) ^TG_AS(9)
+    GBL NUM ^TG_RN(40) ^TG_RV(40) ^TG_CA(40) ^TG_CL(40) ^TG_SUMN ^TG_SUMV ^TG_TOT ^TG_BAD ^TG_LASTN ^TG_LASTV
+    ! 近轴追迹：^phm ^phc = 面上的高度；^pum(j+1) ^puc(j+1) = 第 j 面之后的斜率（下标 1 = 物方）
+    NUM ^cu(121) ^th(120) ^phm(121) ^phc(121) ^pum(121) ^puc(121)
+    ! 波长矩：^pxm = P，^qxm = 2Q，^cxm 的 6 行 = 常数、g(λ)、F1、F2、2G1、2G2；乘 ^TG_DM 后 = √s_w ×（减去参考波长的值）
+    NUM ^pxm(40,12) ^qxm(40,12) ^cxm(6,12) ^xr(40,12) ^yr(40,12) ^cr(6,12) ^crt(12,6)
+    NUM ^wc(6,6) ^wx(40,6) ^wy(40,6) ^xx(40,12) ^sxx(40,1) ^sxy(40,1) ^syy(40,1)
+    ! 光线数据和内积：^gs = 垂直于像移的部分，^gt = 沿像移的部分（都按视场权重累加）
+    NUM ^vm(20,46) ^vt(46,20) ^gf(46,46) ^gs(46,46) ^gt(46,46) ^o1(46,46) ^sel(1,46) ^ar(1,46) ^art(46,1) ^rin(4)
+    NUM ^z ^ng ^wr ^ws ^nw ^nl ^nim ^k ^j ^j1 ^w ^r ^i ^a ^a1 ^a2 ^fi ^f ^nf ^nr ^na ^ok ^fbad ^ax ^jf ^jf2 ^jc1 ^jg1 ^jg2 ^js ^e
+    NUM ^n0 ^n1 ^pw ^nfc ^hm1 ^um0 ^hc1 ^uc0 ^alf ^himg
+    NUM ^vuy ^vly ^vux ^vlx ^cx ^cy ^hx ^hy ^t ^zj ^xc ^yc ^txc ^tyc ^pax ^pby ^tax ^tby ^ex ^ey
+    NUM ^rho ^px ^py ^sq ^fq ^wf ^swf ^hf ^g11 ^smm ^ism ^v
+    NUM ^s ^is ^mg ^mgg ^cgg ^mx1 ^mx2 ^my1 ^my2 ^t11 ^t12 ^t22 ^e11 ^e12 ^e22 ^m11 ^m12 ^m22 ^idet
+    NUM ^h11 ^h21 ^h12 ^h22 ^nk ^dn ^tn ^al ^x1m ^y1m ^r1 ^r2 ^j0 ^g5 ^g6 ^sumn ^sumv ^res
+
+    ^z == ^TG_ZM
+    IF (^z < 1) OR (^z > (NUM Z))
+        ^z == 1
+    END IF
+    ^ng == ^TG_NG
+    IF ^ng > 40
+        ^ng == 40
+    END IF
+    ^wr == ^TG_WR
+    ^ws == ^TG_WS
+    ^nw == ^TG_NW
+    ^nl == (NUM S) - 1
+    IF ^nl > 119
+        ^nl == 119
+    END IF
+    ^nim == ^nl + 1
+    ! 轴向补偿器：第一个 = 调焦（0 或越界 = 像面，即最后一个面之后的空间）；第二个可以没有
+    ^jf == ^TG_FOCS
+    ^jc1 == ^jf
+    IF (^jf < 1) OR (^jf > ^nl)
+        ^jf == ^nl
+        ^jc1 == ^nim
+    END IF
+    ^jf2 == ^TG_FOC2
+    IF (^jf2 < 1) OR (^jf2 > ^nl) OR (^jf2 = ^jf) OR (^jc1 = ^nim)
+        ^jf2 == 0
+    END IF
+    ^jg1 == ^jf + 1
+    ^jg2 == ^jf2 + 1
+    ^js == ^TG_STO
+    IF (^js < 1) OR (^js > ^nl)
+        ^js == 1
+    END IF
+
+    ! ========================== 近轴：每个波长一遍 y-nu 追迹 ==========================
+    FOR ^j 1 ^nl
+        ^cu(^j) == (CUY S^j)
+        ^th(^j) == (THI S^j Z^z)
+    END FOR
+    ^cu(^nim) == (CUY S^nim)
+    ^hm1 == (HMY S1 Z^z W^wr)
+    ^um0 == (UMY S0 Z^z W^wr)
+    ^hc1 == (HCY S1 Z^z W^wr)
+    ^uc0 == (UCY S0 Z^z W^wr)
+    ^himg == 0
+    FOR ^w 1 ^nw
+        ^phm(1) == ^hm1
+        ^phc(1) == ^hc1
+        ^pum(1) == ^um0
+        ^puc(1) == ^uc0
+        ^n0 == (IND S0 Z^z W^w)
+        FOR ^j 1 ^nl
+            ^j1 == ^j + 1
+            ^n1 == (IND S^j Z^z W^w)
+            ^pw == ^cu(^j) * (^n1 - ^n0)
+            ^pum(^j1) == (^n0 * ^pum(^j) - ^phm(^j) * ^pw) / ^n1
+            ^puc(^j1) == (^n0 * ^puc(^j) - ^phc(^j) * ^pw) / ^n1
+            ^phm(^j1) == ^phm(^j) + ^th(^j) * ^pum(^j1)
+            ^phc(^j1) == ^phc(^j) + ^th(^j) * ^puc(^j1)
+            ^n0 == ^n1
+        END FOR
+        ! 主光线改成过这个波长的光阑中心：加 ^alf × 边缘光线
+        ^alf == 0
+        IF ABSF(^phm(^js)) > 1.0E-12
+            ^alf == -^phc(^js) / ^phm(^js)
+        END IF
+        IF ^w = ^wr
+            ! 参考波长的近轴像高（最大视场）：用来把实际主光线的像高换算成相对视场
+            ^himg == ^phc(^nim) + ^alf * ^phm(^nim)
+        END IF
+        FOR ^k 1 ^ng
+            ^j == ^TG_SF(^k)
+            ^j1 == ^j + 1
+            ^v == ^cu(^j1) * ^phm(^j1) ** 2 - ^cu(^j) * ^phm(^j) ** 2 + ^th(^j) * ^pum(^j1) ** 2
+            ^pxm(^k,^w) == 0.5 * ^v
+            ^qxm(^k,^w) == ^cu(^j1) * ^phm(^j1) * ^phc(^j1) - ^cu(^j) * ^phm(^j) * ^phc(^j) + ^th(^j) * ^pum(^j1) * ^puc(^j1) + ^alf * ^v
+        END FOR
+        ! 补偿间隔的近轴系数
+        ^nfc == (IND S^jf Z^z W^w)
+        ^v == -0.5 * ^nfc * ^pum(^jg1) ** 2
+        ^cxm(1,^w) == 0
+        ^cxm(2,^w) == ^TG_GW(^w)
+        ^cxm(3,^w) == ^v
+        ^cxm(5,^w) == -^nfc * ^pum(^jg1) * ^puc(^jg1) + 2 * ^alf * ^v
+        ^cxm(4,^w) == 0
+        ^cxm(6,^w) == 0
+        IF ^jf2 > 0
+            ^nfc == (IND S^jf2 Z^z W^w)
+            ^v == -0.5 * ^nfc * ^pum(^jg2) ** 2
+            ^cxm(4,^w) == ^v
+            ^cxm(6,^w) == -^nfc * ^pum(^jg2) * ^puc(^jg2) + 2 * ^alf * ^v
+        END IF
+    END FOR
+    ! ---- 波长矩：行向量乘 ^TG_DM = √s_w ×（各波长的值 − 参考波长的值）；常数那一行直接填 √s_w ----
+    ^e == ArrayMatrixMultiply(^pxm, ^TG_DM, ^xr)
+    ^e == ArrayMatrixMultiply(^qxm, ^TG_DM, ^yr)
+    ^e == ArrayMatrixMultiply(^cxm, ^TG_DM, ^cr)
+    FOR ^w 1 ^nw
+        ^cr(1,^w) == ^TG_SQ(^w)
+    END FOR
+    ^e == ArrayTranspose(^cr, ^crt)
+    ^e == ArrayMatrixMultiply(^cr, ^crt, ^wc)
+    ^e == ArrayMatrixMultiply(^xr, ^crt, ^wx)
+    ^e == ArrayMatrixMultiply(^yr, ^crt, ^wy)
+    ^e == ArrayElementMultiply(^xr, ^xr, ^xx)
+    ^e == ArrayMatrixMultiply(^xx, ^TG_ONE, ^sxx)
+    ^e == ArrayElementMultiply(^xr, ^yr, ^xx)
+    ^e == ArrayMatrixMultiply(^xx, ^TG_ONE, ^sxy)
+    ^e == ArrayElementMultiply(^yr, ^yr, ^xx)
+    ^e == ArrayMatrixMultiply(^xx, ^TG_ONE, ^syy)
+
+    ! ========================== 实光线：参考波长，逐视场累加内积 ==========================
+    ^nf == ^TG_NF
+    IF ^nf > 6
+        ^nf == 6
+    END IF
+    ^nr == ^TG_NR
+    ^na == ^TG_NA
+    IF (^nr < 1) OR (^na < 1) OR (^nr * ^na > 20)
+        ^nr == 3
+        ^na == 4
+    END IF
+    ^swf == 0
+    ^TG_BAD == 0
+    ^e == ArrayScale(^gs, 0, ^gs)
+    ^e == ArrayScale(^gt, 0, ^gt)
+    ^e == ArrayScale(^sel, 0, ^sel)
+    ^rin(3) == 0
+    ^rin(4) == 0
+
+    FOR ^fi 1 ^nf
+        ^f == ^TG_FLD(^fi)
+        IF (^f < 1) OR (^f > (NUM F))
+            ^f == 1
+        END IF
+        ^wf == ^TG_FW(^fi)
+        ^fbad == 0
+        ! ---- 渐晕后光瞳的中心和半宽 ----
+        ^vuy == (VUY F^f Z^z)
+        ^vly == (VLY F^f Z^z)
+        ^vux == (VUX F^f Z^z)
+        ^vlx == (VLX F^f Z^z)
+        ^cy == (^vly - ^vuy) / 2
+        ^hy == 1 - (^vuy + ^vly) / 2
+        ^cx == (^vlx - ^vux) / 2
+        ^hx == 1 - (^vux + ^vlx) / 2
+        ! ---- 标定：参考波长的主光线；物方光线对光瞳坐标是线性的（x、y 各自独立） ----
+        ^rin(1) == 0
+        ^rin(2) == 0
+        ^ax == 0
+        ^hf == 0
+        ^ok == RAYRSI(^z, ^wr, ^f, 0, ^rin)
+        IF ^ok <> 0
+            ^fbad == 1
+        ELS
+            ^t == (N S0)
+            ^txc == (L S0) / ^t
+            ^tyc == (M S0) / ^t
+            ^zj == (Z S1)
+            ^xc == (X S1) - ^zj * ^txc
+            ^yc == (Y S1) - ^zj * ^tyc
+            IF (ABSF((Y SI)) + ABSF((X SI)) < 1.0E-9) AND (ABSF(^cy) + ABSF(^cx) < 1.0E-9) AND (ABSF(^hx - ^hy) < 1.0E-9)
+                ^ax == 1
+            END IF
+            ! 相对视场 = 实际主光线像高 / 近轴最大像高
+            IF (^ax = 0) AND (ABSF(^himg) > 1.0E-12)
+                ^hf == (Y SI) / ^himg
+            END IF
+            IF (THI S0 Z^z) >= 1.0E9
+                ^pax == (EPD Z^z) / 2
+                ^pby == ^pax
+                ^tax == 0
+                ^tby == 0
+            ELS
+                ! 有限远物：再追一条标定光线，取在渐晕后的光瞳里面
+                ^ex == 0.3 * ^hx
+                IF ^ex <= 0
+                    ^ex == 0.3
+                END IF
+                ^ey == 0.3 * (1 - ^vuy)
+                IF ^ey <= 0
+                    ^ey == 0.3
+                END IF
+                ^rin(1) == ^ex
+                ^rin(2) == ^ey
+                ^ok == RAYRSI(^z, ^wr, ^f, 0, ^rin)
+                IF ^ok <> 0
+                    ^fbad == 1
+                ELS
+                    ^t == (N S0)
+                    ^zj == (Z S1)
+                    ^tax == ((L S0) / ^t - ^txc) / ^ex
+                    ^tby == ((M S0) / ^t - ^tyc) / ^ey
+                    ^pax == ((X S1) - ^zj * (L S0) / ^t - ^xc) / ^ex
+                    ^pby == ((Y S1) - ^zj * (M S0) / ^t - ^yc) / ^ey
+                END IF
+            END IF
+        END IF
+
+        ! ---- 追光线，填数据矩阵（每行乘 √权重）----
+        ^r == 0
+        IF ^fbad = 0
+            ^e == ArrayScale(^vm, 0, ^vm)
+            IF ^ax = 1
+                ! 轴上：只追 +y 方向一条子午线（^TG_AC / ^TG_AS 的第 na+1 个方位 = 正上方）
+                ^a1 == ^na + 1
+                ^a2 == ^a1
+                ^fq == SQRTF(^wf)
+            ELS
+                ^a1 == 1
+                ^a2 == ^na
+                ^fq == SQRTF(^wf / ^na)
+            END IF
+            FOR ^i 1 ^nr
+                ^rho == ^TG_RH(^i)
+                ^sq == ^fq * ^TG_RQ(^i)
+                FOR ^a ^a1 ^a2
+                    ^px == ^cx + ^rho * ^TG_AC(^a) * ^hx
+                    ^py == ^cy + ^rho * ^TG_AS(^a) * ^hy
+                    ^ok == RAYSIN(^z, ^wr, ^xc + ^px * ^pax, ^yc + ^py * ^pby, ^txc + ^px * ^tax, ^tyc + ^py * ^tby)
+                    IF ^ok <> 0
+                        ^fbad == 1
+                    ELS
+                        ^r == ^r + 1
+                        FOR ^k 1 ^ng
+                            ^j == ^TG_SF(^k)
+                            ^j1 == ^j + 1
+                            ^vm(^r,^k) == ^sq * (OP S^j..^j1)
+                        END FOR
+                        ^vm(^r,41) == ^sq
+                        ^vm(^r,42) == ^sq * (M SI)
+                        ^vm(^r,43) == ^sq * (N S^jc1)
+                        IF ^jf2 > 0
+                            ^vm(^r,44) == ^sq * (N S^jf2)
+                        END IF
+                        ^vm(^r,45) == ^sq * (^px * ^px + ^py * ^py)
+                        ^vm(^r,46) == ^sq * ^hf * ^py
+                    END IF
+                END FOR
+            END FOR
+        END IF
+
+        ! ---- 这个视场的内积 G = VᵀV；扣平均和像移 = 各减一个秩 1 的外积 ----
+        IF (^fbad = 0) AND (^r > 1)
+            ^e == ArrayTranspose(^vm, ^vt)
+            ^e == ArrayMatrixMultiply(^vt, ^vm, ^gf)
+            ^e == ArrayAdd(^gs, ^gf, ^gs)
+            ^g11 == ^gf(41,41)
+            ^sel(1,41) == 1 / SQRTF(^g11)
+            ^e == ArrayMatrixMultiply(^sel, ^gf, ^ar)
+            ^e == ArrayTranspose(^ar, ^art)
+            ^e == ArrayMatrixMultiply(^art, ^ar, ^o1)
+            ^e == ArraySubtract(^gs, ^o1, ^gs)
+            IF ^ax = 0
+                ^smm == ^gf(42,42) - ^gf(41,42) ** 2 / ^g11
+                IF ^smm > 1.0E-14 * ^gf(42,42)
+                    ^ism == 1 / SQRTF(^smm)
+                    ^sel(1,41) == -^gf(41,42) / ^g11 * ^ism
+                    ^sel(1,42) == ^ism
+                    ^e == ArrayMatrixMultiply(^sel, ^gf, ^ar)
+                    ^e == ArrayTranspose(^ar, ^art)
+                    ^e == ArrayMatrixMultiply(^art, ^ar, ^o1)
+                    ^e == ArraySubtract(^gs, ^o1, ^gs)
+                    ^e == ArrayAdd(^gt, ^o1, ^gt)
+                    ^sel(1,42) == 0
+                END IF
+            END IF
+            ^swf == ^swf + ^wf
+        ELS
+            ^TG_BAD == ^TG_BAD + 1
+        END IF
+    END FOR
+
+    ! ========================== 每片玻璃：联合最小二乘（闭式） ==========================
+    ^sumn == 0
+    ^sumv == 0
+    IF ^swf > 0
+        ! 波长矩：s = Σ s_w；g = 色散因子；x = ρ² 项的系数，y = H·ρy 项的系数；下标 1、2 = 两个补偿器
+        ^s == ^wc(1,1)
+        ^is == 1 / ^s
+        ^mg == ^wc(1,2)
+        ^mgg == ^wc(2,2)
+        ^cgg == ^mgg - ^mg * ^mg * ^is
+        ^mx1 == ^wc(1,3)
+        ^mx2 == ^wc(1,4)
+        ^my1 == ^wc(1,5)
+        ^my2 == ^wc(1,6)
+        ^t11 == ^gt(45,45)
+        ^t12 == ^gt(45,46)
+        ^t22 == ^gt(46,46)
+        ^e11 == ^gs(45,45) + ^t11
+        ^e12 == ^gs(45,46) + ^t12
+        ^e22 == ^gs(46,46) + ^t22
+        ! 补偿器的正规方程（与玻璃无关）
+        ^m11 == ^s * ^gs(43,43) + 2 * ^mx1 * ^gs(43,45) + 2 * ^my1 * ^gs(43,46) + ^wc(3,3) * ^e11 + 2 * ^wc(3,5) * ^e12 + ^wc(5,5) * ^e22
+        ^m11 == ^m11 - (^mx1 * ^mx1 * ^t11 + 2 * ^mx1 * ^my1 * ^t12 + ^my1 * ^my1 * ^t22) * ^is
+        ^m22 == ^s * ^gs(44,44) + 2 * ^mx2 * ^gs(44,45) + 2 * ^my2 * ^gs(44,46) + ^wc(4,4) * ^e11 + 2 * ^wc(4,6) * ^e12 + ^wc(6,6) * ^e22
+        ^m22 == ^m22 - (^mx2 * ^mx2 * ^t11 + 2 * ^mx2 * ^my2 * ^t12 + ^my2 * ^my2 * ^t22) * ^is
+        ^m12 == ^s * ^gs(43,44) + ^mx2 * ^gs(43,45) + ^my2 * ^gs(43,46) + ^mx1 * ^gs(44,45) + ^my1 * ^gs(44,46)
+        ^m12 == ^m12 + ^wc(3,4) * ^e11 + (^wc(3,6) + ^wc(5,4)) * ^e12 + ^wc(5,6) * ^e22
+        ^m12 == ^m12 - (^mx1 * ^mx2 * ^t11 + (^mx1 * ^my2 + ^my1 * ^mx2) * ^t12 + ^my1 * ^my2 * ^t22) * ^is
+        ! 没有第二个补偿器时它的行列全是 0：对角线加一个极小量，解出来自然是 0；两个补偿器接近时也起稳定作用
+        ^m22 == ^m22 + 1.0E-9 * ^m11
+        ^m11 == ^m11 * (1 + 1.0E-9)
+        ^idet == ^m11 * ^m22 - ^m12 * ^m12
+        IF ^idet > 0
+            ^idet == 1 / (^idet * ^swf)
+        ELS
+            ^idet == 0
+        END IF
+        ^h11 == ^gs(43,45) - (^mx1 * ^t11 + ^my1 * ^t12) * ^is
+        ^h21 == ^gs(43,46) - (^mx1 * ^t12 + ^my1 * ^t22) * ^is
+        ^h12 == ^gs(44,45) - (^mx2 * ^t11 + ^my2 * ^t12) * ^is
+        ^h22 == ^gs(44,46) - (^mx2 * ^t12 + ^my2 * ^t22) * ^is
+
+        FOR ^k 1 ^ng
+            ^j == ^TG_SF(^k)
+            ^nk == (IND S^j Z^z W^wr)
+            ^dn == (IND S^j Z^z W^ws) - ^nk
+            ^TG_CA(^k) == ^dn * ^pxm(^k,^wr)
+            ^TG_CL(^k) == ^dn * 0.5 * ^qxm(^k,^wr)
+            ^TG_RN(^k) == 0
+            ^TG_RV(^k) == 0
+            ^g5 == ^gs(^k,45)
+            ^g6 == ^gs(^k,46)
+            ! ---------- nd：光程上的系数是 dn（各波长相同），ρ²、Hρy 上是 dn·dP_w、dn·2dQ_w ----------
+            IF ^TG_TN > 0
+                ^tn == ^TG_TN / ^nk
+                ^x1m == ^wx(^k,1)
+                ^y1m == ^wy(^k,1)
+                ^r1 == ^tn * (^s * ^gs(^k,43) + ^mx1 * ^g5 + ^my1 * ^g6) + ^TG_TN * (^h11 * ^x1m + ^h21 * ^y1m + ^e11 * ^wx(^k,3) + ^e12 * (^wy(^k,3) + ^wx(^k,5)) + ^e22 * ^wy(^k,5))
+                ^r2 == ^tn * (^s * ^gs(^k,44) + ^mx2 * ^g5 + ^my2 * ^g6) + ^TG_TN * (^h12 * ^x1m + ^h22 * ^y1m + ^e11 * ^wx(^k,4) + ^e12 * (^wy(^k,4) + ^wx(^k,6)) + ^e22 * ^wy(^k,6))
+                ^j0 == ^tn * ^tn * ^s * ^gs(^k,^k) + 2 * ^tn * ^TG_TN * (^x1m * ^g5 + ^y1m * ^g6)
+                ^j0 == ^j0 + ^TG_TN * ^TG_TN * (^sxx(^k,1) * ^e11 + 2 * ^sxy(^k,1) * ^e12 + ^syy(^k,1) * ^e22 - (^x1m * ^x1m * ^t11 + 2 * ^x1m * ^y1m * ^t12 + ^y1m * ^y1m * ^t22) * ^is)
+                ^v == ^j0 / ^swf - (^r1 * ^r1 * ^m22 - 2 * ^r1 * ^r2 * ^m12 + ^r2 * ^r2 * ^m11) * ^idet
+                IF ^v > 0
+                    ^TG_RN(^k) == SQRTF(^v)
+                    ^sumn == ^sumn + ^v
+                END IF
+            END IF
+            ! ---------- vd：系数 al·g_w 乘在这片玻璃的光程上 ----------
+            IF ^TG_TV > 0
+                ^al == -^TG_TV * ^dn / ^nk
+                ^g5 == ^g5 + ^gt(^k,45)
+                ^g6 == ^g6 + ^gt(^k,46)
+                ^r1 == ^al * (^mg * ^gs(^k,43) + ^wc(2,3) * ^g5 + ^wc(2,5) * ^g6 - ^mg * (^mx1 * ^gt(^k,45) + ^my1 * ^gt(^k,46)) * ^is)
+                ^r2 == ^al * (^mg * ^gs(^k,44) + ^wc(2,4) * ^g5 + ^wc(2,6) * ^g6 - ^mg * (^mx2 * ^gt(^k,45) + ^my2 * ^gt(^k,46)) * ^is)
+                ^j0 == ^al * ^al * (^mgg * ^gs(^k,^k) + ^cgg * ^gt(^k,^k))
+                ^v == ^j0 / ^swf - (^r1 * ^r1 * ^m22 - 2 * ^r1 * ^r2 * ^m12 + ^r2 * ^r2 * ^m11) * ^idet
+                IF ^v > 0
+                    ^TG_RV(^k) == SQRTF(^v)
+                    ^sumv == ^sumv + ^v
+                END IF
+            END IF
+        END FOR
+        ^TG_LASTN == ^sumn
+        ^TG_LASTV == ^sumv
+    ELS
+        ! 所有视场都追不过去：沿用上一次的值（优化的试探步把光线推出镜头时不让这一项突然变成 0）
+        ^sumn == ^TG_LASTN
+        ^sumv == ^TG_LASTV
+    END IF
+
+    ^TG_SUMN == ^sumn
+    ^TG_SUMV == ^sumv
+    ^res == SQRTF(^TG_W(1) ** 2 * ^sumn + ^TG_W(2) ** 2 * ^sumv)
+    ^TG_TOT == ^res
+END FCT ^res

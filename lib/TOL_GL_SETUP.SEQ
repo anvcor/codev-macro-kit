@@ -1,0 +1,265 @@
+! ============================================================================
+! TOL_GL_SETUP.SEQ
+! @TOL_GL 的准备工作，AUT 之前运行一次（IN TOLGLDEF 之后）：
+!   1. 玻璃清单：面范围里"面后是玻璃"的面，每片玻璃一条。面范围 ^TG_S1 / ^TG_S2 填 0 = 自动
+!      （从 S1 到像面前一个面；镜头末尾两面都是平面的平板——保护玻璃——自动排除）。
+!   2. 波长系数：s_w = TOR 的多色权重（WTW / λ²，归一化）× 1/λ²（λ 的单位是 mm，所以结果的单位是波数²）。
+!      ^TG_SQ = √s_w；^TG_DM = 一个矩阵，行向量乘它 = √s_w ×（各波长的值 − 参考波长的值）；
+!      DLV 的波长因子 ^TG_GW = g(λ)；^TG_ONE = 全 1 的列向量（按波长求和用）。
+!   3. 光瞳求积点：ρ² 上的高斯求积（^TG_RH = ρ，^TG_RQ = √权重），轴外若干个方位（半个光瞳，x >= 0）；
+!      方位表里多放一个"正上方"（轴上视场只追这一条子午线）。光阑面号 ^TG_STO。
+!      环带数 ^TG_NR（3 / 4 / 5）和方位数 ^TG_NA（2..6）填 0 = 默认（3 × 4：轴外每个视场 12 条，轴上 3 条）；每个视场最多 20 条。
+!      两只镜头上试过：3 × 4 和 5 × 4 的结果差 0.1% 以内；方位数减到 3 会差 4%~7%，减到 2 不能用。
+!   4. 追光线的视场：^TG_NF = 0 时自动取三个——像高最小的（轴上）、像高最大的、像高最接近最大值 0.6 倍的；
+!      手工给的清单里，镜头里没有的视场号和重复的会去掉。权重取镜头的 WTF。
+!      只追轴上不行：倍率色差算不到，vd 的敏感度会小很多。
+! 这些量在优化过程中不变（渐晕系数、波长权重按运行时的镜头取一次）。
+! 主宏要先设好：^TG_ZM  ^TG_S1  ^TG_S2  ^TG_NF  ^TG_FLD(i)  ^TG_NR  ^TG_NA，见 TOL_GL_DEF.SEQ 文件头。
+! ============================================================================
+GBL NUM ^TG_S1 ^TG_S2 ^TG_NG ^TG_SF(40) ^TG_TN ^TG_TV ^TG_W(2) ^TG_FOCS ^TG_FOC2 ^TG_ZM
+GBL NUM ^TG_NF ^TG_FLD(6) ^TG_FW(6)
+GBL NUM ^TG_WR ^TG_WS ^TG_NW ^TG_GW(12) ^TG_SQ(12) ^TG_DM(12,12) ^TG_ONE(12,1) ^TG_STO
+GBL NUM ^TG_NR ^TG_RH(6) ^TG_RQ(6) ^TG_NA ^TG_AC(9) ^TG_AS(9)
+GBL NUM ^TG_RN(40) ^TG_RV(40) ^TG_CA(40) ^TG_CL(40) ^TG_SUMN ^TG_SUMV ^TG_TOT ^TG_BAD ^TG_LASTN ^TG_LASTV
+LCL NUM ^j ^j1 ^k ^s1 ^s2 ^z ^nw ^w ^wr ^ws ^lmin ^lmax ^wl ^lr ^ls ^sw ^cont ^e
+LCL NUM ^ww(12) ^gw(12) ^il(12)
+LCL NUM ^f ^nf ^ymax ^ymin ^y ^fmx ^fmn ^fmd ^best ^n ^dup ^a ^th ^pi ^lst(6)
+LCL STR ^txt
+
+^z == ^TG_ZM
+IF (^z < 1) OR (^z > (NUM Z))
+   ^z == 1
+   ^TG_ZM == 1
+END IF
+
+! ---- 1. 玻璃清单 ----
+^s1 == ^TG_S1
+^s2 == ^TG_S2
+IF ^s1 < 1
+   ^s1 == 1
+END IF
+IF (^s2 < 1) OR (^s2 > (NUM S) - 1)
+   ^s2 == (NUM S) - 1
+END IF
+^TG_NG == 0
+FOR ^j ^s1 ^s2
+   IF ((GLA S^j) <> '') AND (^TG_NG < 40)
+      ^TG_NG == ^TG_NG + 1
+      ^TG_SF(^TG_NG) == ^j
+   END IF
+END FOR
+! 镜头末尾的平行平板（保护玻璃）自动排除；手工给了范围就不动
+IF ^TG_S2 < 1
+   ^cont == 1
+   WHILE (^cont = 1) AND (^TG_NG > 1)
+      ^j == ^TG_SF(^TG_NG)
+      ^j1 == ^j + 1
+      IF (ABSF((CUY S^j)) < 1.0E-12) AND (ABSF((CUY S^j1)) < 1.0E-12)
+         WRI Q"TOL_GL: plane-parallel plate after S'd' left out" ^j
+         ^TG_NG == ^TG_NG - 1
+      ELS
+         ^cont == 0
+      END IF
+   END WHILE
+END IF
+
+! ---- 2. 波长系数 ----
+^nw == (NUM W)
+IF ^nw > 12
+   ^nw == 12
+END IF
+^wr == (REF Z^z)
+^lmin == 1.0E20
+^lmax == 0
+^ws == ^wr
+^k == ^wr
+FOR ^w 1 ^nw
+   ^wl == (WL W^w)
+   IF ^wl < ^lmin
+      ^lmin == ^wl
+      ^ws == ^w
+   END IF
+   IF ^wl > ^lmax
+      ^lmax == ^wl
+      ^k == ^w
+   END IF
+END FOR
+! CODE V 的约定：s = 最短波长；它就是参考波长时改用最长波长
+IF ^ws = ^wr
+   ^ws == ^k
+END IF
+^TG_WR == ^wr
+^TG_WS == ^ws
+^lr == (WL W^wr)
+^ls == (WL W^ws)
+^sw == 0
+FOR ^w 1 ^nw
+   ^wl == (WL W^w)
+   ^il(^w) == 1.0E6 / ^wl
+   ^ww(^w) == (WTW W^w Z^z) / (^wl * ^wl)
+   ^sw == ^sw + ^ww(^w)
+   ^gw(^w) == 0
+   IF ^ws <> ^wr
+      ^gw(^w) == (1 / (^wl * ^wl) - 1 / (^lr * ^lr)) / (1 / (^ls * ^ls) - 1 / (^lr * ^lr))
+   END IF
+END FOR
+IF ^sw <= 0
+   ^sw == 0
+   FOR ^w 1 ^nw
+      ^ww(^w) == 1
+      ^sw == ^sw + 1
+   END FOR
+END IF
+^TG_NW == ^nw
+^e == ArrayScale(^TG_DM, 0, ^TG_DM)
+FOR ^w 1 12
+   ^TG_ONE(^w,1) == 1
+   ^TG_SQ(^w) == 0
+   ^TG_GW(^w) == 0
+END FOR
+FOR ^w 1 ^nw
+   ^TG_SQ(^w) == SQRTF(^ww(^w) / ^sw) * ^il(^w)
+   ^TG_GW(^w) == ^gw(^w)
+   ^TG_DM(^w,^w) == ^TG_SQ(^w)
+END FOR
+FOR ^w 1 ^nw
+   ^TG_DM(^wr,^w) == ^TG_DM(^wr,^w) - ^TG_SQ(^w)
+END FOR
+^TG_STO == (STO Z^z)
+
+! ---- 3. 光瞳求积点：t = ρ² 在 [0,1] 上的高斯-勒让德求积（环带数 3 / 4 / 5），方位数 2..6；每个视场最多 20 条 ----
+IF (^TG_NR <> 3) AND (^TG_NR <> 4) AND (^TG_NR <> 5)
+   ^TG_NR == 3
+END IF
+IF (^TG_NA < 2) OR (^TG_NA > 6) OR (^TG_NR * ^TG_NA > 20)
+   ^TG_NA == 4
+END IF
+IF ^TG_NR = 3
+   ^TG_RH(1) == SQRTF(0.1127016654)
+   ^TG_RH(2) == SQRTF(0.5)
+   ^TG_RH(3) == SQRTF(0.8872983346)
+   ^TG_RQ(1) == SQRTF(0.2777777778)
+   ^TG_RQ(2) == SQRTF(0.4444444444)
+   ^TG_RQ(3) == SQRTF(0.2777777778)
+END IF
+IF ^TG_NR = 4
+   ^TG_RH(1) == SQRTF(0.0694318442)
+   ^TG_RH(2) == SQRTF(0.3300094782)
+   ^TG_RH(3) == SQRTF(0.6699905218)
+   ^TG_RH(4) == SQRTF(0.9305681558)
+   ^TG_RQ(1) == SQRTF(0.1739274226)
+   ^TG_RQ(2) == SQRTF(0.3260725774)
+   ^TG_RQ(3) == SQRTF(0.3260725774)
+   ^TG_RQ(4) == SQRTF(0.1739274226)
+END IF
+IF ^TG_NR = 5
+   ^TG_RH(1) == SQRTF(0.0469100770)
+   ^TG_RH(2) == SQRTF(0.2307653449)
+   ^TG_RH(3) == SQRTF(0.5)
+   ^TG_RH(4) == SQRTF(0.7692346551)
+   ^TG_RH(5) == SQRTF(0.9530899230)
+   ^TG_RQ(1) == SQRTF(0.1184634425)
+   ^TG_RQ(2) == SQRTF(0.2393143352)
+   ^TG_RQ(3) == SQRTF(0.2844444444)
+   ^TG_RQ(4) == SQRTF(0.2393143352)
+   ^TG_RQ(5) == SQRTF(0.1184634425)
+END IF
+^pi == 3.14159265358979
+FOR ^a 1 ^TG_NA
+   ^th == -^pi / 2 + (^a - 0.5) * ^pi / ^TG_NA
+   ^TG_AC(^a) == COSF(^th)
+   ^TG_AS(^a) == SINF(^th)
+END FOR
+! 方位表里多放一个"正上方"：轴上视场只追这一条子午线
+^a == ^TG_NA + 1
+^TG_AC(^a) == 0
+^TG_AS(^a) == 1
+
+! ---- 4. 追光线的视场 ----
+^nf == (NUM F)
+IF ^TG_NF < 1
+   ! 自动：像高最小、最大、最接近最大值 0.6 倍的三个视场
+   ^ymax == -1
+   ^ymin == 1.0E20
+   ^fmx == 1
+   ^fmn == 1
+   FOR ^f 1 ^nf
+      ^y == ABSF((Y R1 F^f SI Z^z))
+      IF ^y > ^ymax
+         ^ymax == ^y
+         ^fmx == ^f
+      END IF
+      IF ^y < ^ymin
+         ^ymin == ^y
+         ^fmn == ^f
+      END IF
+   END FOR
+   ^fmd == 0
+   ^best == 1.0E20
+   FOR ^f 1 ^nf
+      IF (^f <> ^fmx) AND (^f <> ^fmn)
+         ^y == ABSF(ABSF((Y R1 F^f SI Z^z)) - 0.6 * ^ymax)
+         IF ^y < ^best
+            ^best == ^y
+            ^fmd == ^f
+         END IF
+      END IF
+   END FOR
+   ^TG_NF == 1
+   ^TG_FLD(1) == ^fmn
+   IF ^fmd > 0
+      ^TG_NF == ^TG_NF + 1
+      ^TG_FLD(^TG_NF) == ^fmd
+   END IF
+   IF ^fmx <> ^fmn
+      ^TG_NF == ^TG_NF + 1
+      ^TG_FLD(^TG_NF) == ^fmx
+   END IF
+ELS
+   ! 手工清单：去掉镜头里没有的和重复的
+   IF ^TG_NF > 6
+      WRI "TOL_GL: more than 6 fields - only the first 6 are used"
+      ^TG_NF == 6
+   END IF
+   ^n == 0
+   FOR ^k 1 ^TG_NF
+      ^f == ^TG_FLD(^k)
+      IF (^f < 1) OR (^f > ^nf)
+         WRI Q"TOL_GL: field 'd' is not in this lens - left out" ^f
+      ELS
+         ^dup == 0
+         FOR ^j 1 ^n
+            IF ^lst(^j) = ^f
+               ^dup == 1
+            END IF
+         END FOR
+         IF ^dup = 0
+            ^n == ^n + 1
+            ^lst(^n) == ^f
+         END IF
+      END IF
+   END FOR
+   IF ^n < 1
+      ^n == 1
+      ^lst(1) == 1
+   END IF
+   ^TG_NF == ^n
+   FOR ^k 1 ^n
+      ^TG_FLD(^k) == ^lst(^k)
+   END FOR
+END IF
+^txt == ''
+FOR ^k 1 ^TG_NF
+   ^f == ^TG_FLD(^k)
+   ^TG_FW(^k) == (WTF F^f Z^z)
+   IF ^TG_FW(^k) <= 0
+      ^TG_FW(^k) == 1
+   END IF
+   ^txt == CONCAT(^txt, CONCAT(' F', NUM_TO_STR(^f)))
+END FOR
+^TG_LASTN == 0
+^TG_LASTV == 0
+
+WRI Q"TOL_GL setup: 'd' glasses   zoom 'd'   reference W'd' ('d.1d' nm)   short W'd' ('d.1d' nm)" ^TG_NG ^z ^wr ^lr ^ws ^ls
+WRI CONCAT('TOL_GL setup: rays traced at fields', ^txt)
+WRI Q"TOL_GL setup: 'd' rings x 'd' azimuths per off-axis field, 'd' rays on axis" ^TG_NR ^TG_NA ^TG_NR

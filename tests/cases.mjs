@@ -209,6 +209,58 @@ export const CASES = [
     expect: [['@SPHCHR', false], ['IN SPHCHRDEF', false], ['$sc_c', false]],
   },
   {
+    id: 'tolgl_comp_dlt',
+    preset: 'e11',
+    project: { name: 'T58GL', title: '58 F1.2' },
+    modules: {
+      tolgl: { on: true },
+      tolerance: { p: { index: 0.0003, abbe: 0.003 } },
+      comp: { p: { rows: [
+        { on: true, kind: 'DS+BT', s1: '15', s2: '16', note: '' },
+        { on: true, kind: 'DLT', s1: '4', s2: '', note: '调焦' },
+      ] } },
+    },
+    expect: [
+      ['@TOLGL == @TOL_GL(0)', true], ['WTC ^gl_wt', true], ['IN TOLGLDEF', true], ['IN TOL_GL_SETUP', true], ['IN TOL_GL_REPORT', true],
+      ['^TG_FOCS == 4', true], ['^TG_FOC2 == 0', true], ['^TG_TN == 0.0003', true], ['^TG_TV == 0.003', true], ['^TG_W(1) == 1', true], ['^TG_W(2) == 1', true],
+      ['^TG_NF == 0', true], ['^TG_FLD(1)', false], ['^TG_NR == 0', true], ['^TG_NA == 0', true], ['^gl_wt == 0.03', true],
+    ],
+  },
+  {
+    id: 'tolgl_two_axial_comps',
+    preset: 'e11',
+    project: { name: 'T25GL', title: '25 F1.8' },
+    modules: {
+      tolgl: { on: true, p: { rays: 'fine', fields: '1 4 7 max' } },
+      tolerance: { p: { index: 0.0003, abbe: 0.005 } },
+      comp: { p: { rows: [
+        { on: true, kind: 'DLT', s1: '13', s2: '', note: '调焦' },
+        { on: true, kind: 'DS+BT', s1: '6', s2: '7', note: '' },
+        { on: true, kind: 'DLT', s1: '17', s2: '', note: '后组间隔' },
+      ] } },
+    },
+    expect: [
+      ['^TG_FOCS == 13', true], ['^TG_FOC2 == 17', true], ['^TG_TV == 0.005', true], ['^TG_NF == 4', true],
+      ['^TG_FLD(3) == 7', true], ['^TG_FLD(4) == ^FMAX', true], ['^TG_NR == 5', true], ['^TG_NA == 4', true],
+    ],
+  },
+  {
+    id: 'tolgl_vd_only_image',
+    preset: 'sns_pure',
+    project: { name: 'T58GLB' },
+    modules: { tolgl: { on: true, p: { nd: false, wt: 0.008, wV: 2, focus: 'image', fields: '1 max', report: false } } },
+    expect: [
+      ['^TG_TN == 0', true], ['^TG_W(1) == 0', true], ['^TG_W(2) == 2', true], ['^TG_FOCS == 0', true], ['^gl_wt == 0.008', true],
+      ['^TG_FOC2 == 0', true], ['^TG_NF == 2', true], ['^TG_FLD(2) == ^FMAX', true], ['^gl_rep == 0', true], ['^TG_TV == 0.005', true],
+    ],
+  },
+  {
+    id: 'tolgl_off_by_default',
+    preset: 'e11',
+    project: { name: 'T35F14D' },
+    expect: [['@TOL_GL', false], ['IN TOLGLDEF', false]],
+  },
+  {
     id: 'bad_name',
     preset: 'e11',
     project: { name: '中文项目' },
