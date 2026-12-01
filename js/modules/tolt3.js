@@ -77,7 +77,7 @@ export default {
     const dia = num(tol.dia, 20);
     const roll = num(tol.roll, 0.005);
     const thkGl = num(tol.thkGl, 0.03);
-    const thkAir = num(tol.thkAir, 0.02);
+    const thkAir = num(tol.thkAir, 0.04);
     const perSurf = tol.tirMode === 'surf';
 
     // 厚度类的调焦面

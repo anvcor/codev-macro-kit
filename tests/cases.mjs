@@ -122,7 +122,7 @@ export const CASES = [
     },
     expect: [
       ['@TOLT3 == @TOL_T3(0)', true], ['IN TOL_T3_SETUP', true], ['^TF_FOCS == 11', true],
-      ['^TF_TTIR == 0', true], ['^TF_TRL == 0', true], ['^TF_TDS == 0.03', true], ['^TF_TGL == 0.03', true], ['^TF_S2 == 0', true],
+      ['^TF_TTIR == 0', true], ['^TF_TRL == 0', true], ['^TF_TDS == 0.03', true], ['^TF_TGL == 0.03', true], ['^TF_TAIR == 0.04', true], ['^TF_S2 == 0', true],
       ['^TF_W(3) == 0', true], ['偏心 / 倾斜 / 厚度', true],
       ['@UNIFORM_EX("TAS", ^UNI_S1, ^UNI_S2)', true],
     ],

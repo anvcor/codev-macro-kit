@@ -3,8 +3,8 @@
 import { fmt } from '../core/seq.js';
 
 const GRADES = {
-  normal: { fringe: 3, irr: 0.5, index: 0.0003, abbe: 0.005, thkGl: 0.03, thkAir: 0.02, sagerr: 60, dec: 0.03, tilt: 3, roll: 0.005 },
-  fine: { fringe: 2, irr: 0.5, index: 0.0001, abbe: 0.001, thkGl: 0.03, thkAir: 0.02, sagerr: 60, dec: 0.03, tilt: 3, roll: 0.015 },
+  normal: { fringe: 3, irr: 0.5, index: 0.0003, abbe: 0.005, thkGl: 0.03, thkAir: 0.04, sagerr: 60, dec: 0.03, tilt: 3, roll: 0.005 },
+  fine: { fringe: 2, irr: 0.5, index: 0.0001, abbe: 0.001, thkGl: 0.03, thkAir: 0.04, sagerr: 60, dec: 0.03, tilt: 3, roll: 0.015 },
 };
 
 function cmpLines(rows) {
@@ -36,7 +36,7 @@ export default {
   title: '公差宏 set_tol.seq',
   summary: 'set_tol_v2 的写法：DEF TOL 自动分组 → 单面公差覆盖 → TLI 读组公差编号后 TSF 缩放 → 补偿器。',
   category: 'tol',
-  version: '1.0.0',
+  version: '1.0.1',
   defaultOn: true,
   params: [
     { key: 'file', label: '文件名', type: 'text', default: 'set_tol.seq' },
@@ -55,7 +55,7 @@ export default {
     { key: 'index', label: '折射率 DLN', type: 'number', default: 0.0003, step: 0.0001 },
     { key: 'abbe', label: '阿贝数 DLV [分数]', type: 'number', default: 0.005, step: 0.001 },
     { key: 'thkGl', label: '镜片中心厚 DLT [mm]', type: 'number', default: 0.03, step: 0.005 },
-    { key: 'thkAir', label: '空气间隔 DLT [mm]', type: 'number', default: 0.02, step: 0.005 },
+    { key: 'thkAir', label: '空气间隔 DLT [mm]', type: 'number', default: 0.04, step: 0.005 },
     { key: 'sagerr', label: '楔角（面型偏）[角秒]', type: 'number', default: 60, step: 5 },
     {
       key: 'tirMode', label: '楔角换算 TIR 用的口径', type: 'select', default: 'global',
