@@ -1,42 +1,20 @@
 // tolerance — 公差宏 set_tol.seq（基于 set_tol_v2）：DEF TOL 自动分组 + 单面公差覆盖 + TSF 缩放组公差
-// 补偿器来自"补偿器"表（和优化宏降敏项共用，不再两处手填）。
+// 补偿器 = "补偿器"表 + 本卡片里手写的 CMP 行（js/core/comps.js 统一解析，优化宏的降敏项读的是同一份）。
 import { fmt } from '../core/seq.js';
+import { compList } from '../core/comps.js';
 
 const GRADES = {
   normal: { fringe: 3, irr: 0.5, index: 0.0003, abbe: 0.005, thkGl: 0.03, thkAir: 0.04, sagerr: 60, dec: 0.03, tilt: 3, roll: 0.005 },
   fine: { fringe: 2, irr: 0.5, index: 0.0001, abbe: 0.001, thkGl: 0.03, thkAir: 0.04, sagerr: 60, dec: 0.03, tilt: 3, roll: 0.015 },
 };
 
-function cmpLines(rows) {
-  const out = [];
-  const rng = (r) => {
-    const a = String(r.s1 ?? '').trim();
-    const b = String(r.s2 ?? '').trim();
-    return b && b !== a ? `S${a}..${b}` : `S${a}`;
-  };
-  for (const r of rows || []) {
-    if (!r || r.on === false) continue;
-    const s1 = String(r.s1 ?? '').trim();
-    if (r.kind === 'DLZ') {
-      out.push(`CMP DLZ ${!s1 || /^SI$/i.test(s1) ? 'S^si' : 'S' + s1}`);
-      continue;
-    }
-    if (!/^\d+$/.test(s1)) continue;
-    if (r.kind === 'DLT') { out.push(`CMP DLT S${s1}`); continue; }
-    const R = rng(r);
-    if (r.kind === 'DS+BT' || r.kind === 'DS') out.push(`CMP DSY ${R}`, `CMP DSX ${R}`);
-    if (r.kind === 'DS+BT' || r.kind === 'BT') out.push(`CMP BTY ${R}`, `CMP BTX ${R}`);
-    if (out.length && r.note) out[out.length - 1] += `   ! ${r.note}`;
-  }
-  return out;
-}
 
 export default {
   id: 'tolerance',
   title: '公差宏 set_tol.seq',
   summary: 'set_tol_v2 的写法：DEF TOL 自动分组 → 单面公差覆盖 → TLI 读组公差编号后 TSF 缩放 → 补偿器。',
   category: 'tol',
-  version: '1.0.1',
+  version: '1.1.0',
   defaultOn: true,
   params: [
     { key: 'file', label: '文件名', type: 'text', default: 'set_tol.seq' },
@@ -68,10 +46,16 @@ export default {
     { key: 'dec', label: '组偏心 DSX/DSY [mm]', type: 'number', default: 0.03, step: 0.005 },
     { key: 'tilt', label: '组倾斜 BTX/BTY [角分]', type: 'number', default: 3, step: 0.5 },
     { key: 'roll', label: '胶合摆动 RLX/RLY [mm]', type: 'number', default: 0.005, step: 0.005 },
+    {
+      key: 'cmp', label: '手写补偿器（每行一条）', type: 'code', default: '',
+      help: '直接写 CODE V 的写法，CMP 可以省略：CMP DSZ S3..4（这一组整体沿轴移动）、CMP DLT S13（厚度）、CMP DSX S6..7、CMP DLZ SI（像面离焦）。注意 CODE V 里 CMP DLZ S3..4 是 S3、S4 两个面各自单独移动（两个补偿器），整组一起动要写 DSZ。和"补偿器"表里的合在一起写进公差宏；三阶公差项、材料公差项读的也是这一份',
+    },
   ],
   emit(p, ctx) {
-    const comps = cmpLines(ctx.p('comp').rows);
-    if (!comps.length) ctx.warn('公差宏：补偿器表是空的，TOR 将不带补偿器。');
+    const { list, bad } = compList(ctx);
+    for (const b of bad) ctx.error(`公差宏：手写补偿器这一行看不懂："${b}"。写成 CMP DSZ S3..4、CMP DLT S13 这样（类型 3 个字母 + 面）。`);
+    const comps = list.map((e) => e.text);
+    if (!comps.length) ctx.warn('公差宏：没有补偿器（补偿器表是空的，也没有手写），TOR 将不带补偿器。');
     const perSurf = p.tirMode === 'surf';
     const L = [];
     L.push(
@@ -81,7 +65,7 @@ export default {
       '!',
       `! 用法：  工作目录设到本文件夹，打开镜头后  IN ${(p.file || 'set_tol.seq').replace(/\.seq$/i, '')}`,
       '! 单位：  DIM M（毫米）；倾斜类一律【弧度】',
-      '! 补偿器：来自项目的补偿器表（和优化宏降敏项共用）',
+      '! 补偿器：项目的补偿器表 + 手写的 CMP 行（优化宏的降敏项读的是同一份）',
       '! ==========================================================================',
       '',
       '! ================== 声明区（必须在所有可执行语句之前）==================',
@@ -244,8 +228,8 @@ export default {
       `WRI Q"   共修改 '3d' 条组公差。" ^nchg`,
       'WRI " "',
       '',
-      '! ---- 4. 补偿器（来自项目补偿器表）----',
-      ...(comps.length ? comps : ['! （补偿器表为空）']),
+      '! ---- 4. 补偿器（补偿器表 + 手写）----',
+      ...(comps.length ? comps : ['! （没有补偿器）']),
       '',
       'WRI "   公差定义完成，下面是最终列表："',
       'TLI',

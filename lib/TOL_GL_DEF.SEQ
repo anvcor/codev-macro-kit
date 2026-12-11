@@ -47,8 +47,10 @@
 !   需要的全局量由 TOL_GL_SETUP.SEQ 生成（玻璃清单、波长系数、光瞳求积点、视场），主宏只设：
 !     ^TG_TN   折射率公差 DLN（0 = 不算 nd）          ^TG_TV   色散公差 DLV，分数（0.003 = 0.3%；0 = 不算 vd）
 !     ^TG_W(1) nd 这一类的强度                         ^TG_W(2) vd 这一类的强度
-!     ^TG_FOCS 调焦用哪个面的厚度（0 = 像面）；要和公差宏的调焦补偿器一致
-!     ^TG_FOC2 第二个轴向补偿器的面号（公差宏里有两条 CMP DLT 时；0 = 没有）
+!     轴向补偿器（最多两个；要和公差宏的补偿器一致。TOL_GL_SETUP 整理成 ^TG_XP / ^TG_XM）
+!     ^TG_FOCS ^TG_FOCB   第一个：0 / 0 = 像面离焦；c / 0 = Sc 的厚度（CMP DLT Sc）；a / b = S a..b 这一组沿轴移动（CMP DSZ Sa..b；a = b 时就是 CMP DLZ Sa）
+!     ^TG_FOC2 ^TG_FO2B   第二个：0 / 0 = 没有；-1 / 0 = 像面离焦；其余同上
+!       一组沿轴移动 = 它前面那个厚度加、后面那个厚度减同一个量，波前导数和近轴系数都是两个空间之差。
 !     ^TG_NF ^TG_FLD(i)   追哪些视场的光线（^TG_NF = 0：自动取轴上、中间、最大三个视场）       ^TG_ZM   组态
 !     ^TG_S1 ^TG_S2       面范围（0 = 自动）
 !   诊断输出（每次调用都刷新，TOL_GL_REPORT.SEQ 负责打印）：
@@ -74,7 +76,8 @@
 ! ============================================================================
 
 FCT @TOL_GL(NUM ^mode)
-    GBL NUM ^TG_NG ^TG_SF(40) ^TG_TN ^TG_TV ^TG_W(2) ^TG_FOCS ^TG_FOC2 ^TG_ZM ^TG_STO
+    GBL NUM ^TG_NG ^TG_SF(40) ^TG_TN ^TG_TV ^TG_W(2) ^TG_ZM ^TG_STO
+    GBL NUM ^TG_XN ^TG_XP(2) ^TG_XM(2) ^TG_XI(2)
     GBL NUM ^TG_NF ^TG_FLD(6) ^TG_FW(6)
     GBL NUM ^TG_WR ^TG_WS ^TG_NW ^TG_GW(12) ^TG_SQ(12) ^TG_DM(12,12) ^TG_ONE(12,1)
     GBL NUM ^TG_NR ^TG_RH(6) ^TG_RQ(6) ^TG_NA ^TG_AC(9) ^TG_AS(9)
@@ -86,7 +89,7 @@ FCT @TOL_GL(NUM ^mode)
     NUM ^wc(6,6) ^wx(40,6) ^wy(40,6) ^xx(40,12) ^sxx(40,1) ^sxy(40,1) ^syy(40,1)
     ! 光线数据和内积：^gs = 垂直于像移的部分，^gt = 沿像移的部分（都按视场权重累加）
     NUM ^vm(20,46) ^vt(46,20) ^gf(46,46) ^gs(46,46) ^gt(46,46) ^o1(46,46) ^sel(1,46) ^ar(1,46) ^art(46,1) ^rin(4)
-    NUM ^z ^ng ^wr ^ws ^nw ^nl ^nim ^k ^j ^j1 ^w ^r ^i ^a ^a1 ^a2 ^fi ^f ^nf ^nr ^na ^ok ^fbad ^ax ^jf ^jf2 ^jc1 ^jg1 ^jg2 ^js ^e
+    NUM ^z ^ng ^wr ^ws ^nw ^nl ^nim ^k ^j ^j1 ^w ^r ^i ^a ^a1 ^a2 ^fi ^f ^nf ^nr ^na ^ok ^fbad ^ax ^nc ^ja1 ^jb1 ^ra1 ^ja2 ^jb2 ^ra2 ^js ^e ^n0s
     NUM ^n0 ^n1 ^pw ^nfc ^hm1 ^um0 ^hc1 ^uc0 ^alf ^himg
     NUM ^vuy ^vly ^vux ^vlx ^cx ^cy ^hx ^hy ^t ^zj ^xc ^yc ^txc ^tyc ^pax ^pby ^tax ^tby ^ex ^ey
     NUM ^rho ^px ^py ^sq ^fq ^wf ^swf ^hf ^g11 ^smm ^ism ^v
@@ -109,19 +112,34 @@ FCT @TOL_GL(NUM ^mode)
         ^nl == 119
     END IF
     ^nim == ^nl + 1
-    ! 轴向补偿器：第一个 = 调焦（0 或越界 = 像面，即最后一个面之后的空间）；第二个可以没有
-    ^jf == ^TG_FOCS
-    ^jc1 == ^jf
-    IF (^jf < 1) OR (^jf > ^nl)
-        ^jf == ^nl
-        ^jc1 == ^nim
+    ! 轴向补偿器（TOL_GL_SETUP 整理好的，最多两个）：^ja = 厚度加的那个空间(面号，0 = 物方)，^jb = 厚度减的那个(-1 = 没有)，
+    ! ^ra = 读光线方向余弦用的面(像面离焦时是像面)。没有整理过(没跑 SETUP)就按像面离焦。
+    ^nc == ^TG_XN
+    IF ^nc > 2
+        ^nc == 2
     END IF
-    ^jf2 == ^TG_FOC2
-    IF (^jf2 < 1) OR (^jf2 > ^nl) OR (^jf2 = ^jf) OR (^jc1 = ^nim)
-        ^jf2 == 0
+    ^ja1 == ^nl
+    ^jb1 == -1
+    ^ra1 == ^nim
+    ^ja2 == ^nl
+    ^jb2 == -1
+    ^ra2 == ^nim
+    IF ^nc < 1
+        ^nc == 1
+    ELS
+        IF ^TG_XI(1) <> 1
+            ^ja1 == ^TG_XP(1)
+            ^jb1 == ^TG_XM(1)
+            ^ra1 == ^ja1
+        END IF
+        IF ^nc = 2
+            IF ^TG_XI(2) <> 1
+                ^ja2 == ^TG_XP(2)
+                ^jb2 == ^TG_XM(2)
+                ^ra2 == ^ja2
+            END IF
+        END IF
     END IF
-    ^jg1 == ^jf + 1
-    ^jg2 == ^jf2 + 1
     ^js == ^TG_STO
     IF (^js < 1) OR (^js > ^nl)
         ^js == 1
@@ -170,20 +188,36 @@ FCT @TOL_GL(NUM ^mode)
             ^pxm(^k,^w) == 0.5 * ^v
             ^qxm(^k,^w) == ^cu(^j1) * ^phm(^j1) * ^phc(^j1) - ^cu(^j) * ^phm(^j) * ^phc(^j) + ^th(^j) * ^pum(^j1) * ^puc(^j1) + ^alf * ^v
         END FOR
-        ! 补偿间隔的近轴系数
-        ^nfc == (IND S^jf Z^z W^w)
-        ^v == -0.5 * ^nfc * ^pum(^jg1) ** 2
+        ! 补偿器的近轴系数 F = -n u²/2、2G = -n u ub：厚度加的那个空间减去厚度减的那个空间
         ^cxm(1,^w) == 0
         ^cxm(2,^w) == ^TG_GW(^w)
+        ^nfc == (IND S^ja1 Z^z W^w)
+        ^j1 == ^ja1 + 1
+        ^v == -0.5 * ^nfc * ^pum(^j1) ** 2
         ^cxm(3,^w) == ^v
-        ^cxm(5,^w) == -^nfc * ^pum(^jg1) * ^puc(^jg1) + 2 * ^alf * ^v
+        ^cxm(5,^w) == -^nfc * ^pum(^j1) * ^puc(^j1) + 2 * ^alf * ^v
+        IF ^jb1 >= 0
+            ^nfc == (IND S^jb1 Z^z W^w)
+            ^j1 == ^jb1 + 1
+            ^v == -0.5 * ^nfc * ^pum(^j1) ** 2
+            ^cxm(3,^w) == ^cxm(3,^w) - ^v
+            ^cxm(5,^w) == ^cxm(5,^w) + ^nfc * ^pum(^j1) * ^puc(^j1) - 2 * ^alf * ^v
+        END IF
         ^cxm(4,^w) == 0
         ^cxm(6,^w) == 0
-        IF ^jf2 > 0
-            ^nfc == (IND S^jf2 Z^z W^w)
-            ^v == -0.5 * ^nfc * ^pum(^jg2) ** 2
+        IF ^nc = 2
+            ^nfc == (IND S^ja2 Z^z W^w)
+            ^j1 == ^ja2 + 1
+            ^v == -0.5 * ^nfc * ^pum(^j1) ** 2
             ^cxm(4,^w) == ^v
-            ^cxm(6,^w) == -^nfc * ^pum(^jg2) * ^puc(^jg2) + 2 * ^alf * ^v
+            ^cxm(6,^w) == -^nfc * ^pum(^j1) * ^puc(^j1) + 2 * ^alf * ^v
+            IF ^jb2 >= 0
+                ^nfc == (IND S^jb2 Z^z W^w)
+                ^j1 == ^jb2 + 1
+                ^v == -0.5 * ^nfc * ^pum(^j1) ** 2
+                ^cxm(4,^w) == ^cxm(4,^w) - ^v
+                ^cxm(6,^w) == ^cxm(6,^w) + ^nfc * ^pum(^j1) * ^puc(^j1) - 2 * ^alf * ^v
+            END IF
         END IF
     END FOR
     ! ---- 波长矩：行向量乘 ^TG_DM = √s_w ×（各波长的值 − 参考波长的值）；常数那一行直接填 √s_w ----
@@ -222,6 +256,7 @@ FCT @TOL_GL(NUM ^mode)
     ^e == ArrayScale(^sel, 0, ^sel)
     ^rin(3) == 0
     ^rin(4) == 0
+    ^n0s == (IND S0 Z^z W^wr)
 
     FOR ^fi 1 ^nf
         ^f == ^TG_FLD(^fi)
@@ -324,9 +359,24 @@ FCT @TOL_GL(NUM ^mode)
                         END FOR
                         ^vm(^r,41) == ^sq
                         ^vm(^r,42) == ^sq * (M SI)
-                        ^vm(^r,43) == ^sq * (N S^jc1)
-                        IF ^jf2 > 0
-                            ^vm(^r,44) == ^sq * (N S^jf2)
+                        ! 物方空间(面号 0)的方向余弦用发射光线的斜率算：RAYSIN 之后数据库里 S0 的量不一定是这条光线的
+                        IF ^ra1 = 0
+                            ^vm(^r,43) == ^sq * ^n0s / SQRTF(1 + (^txc + ^px * ^tax) ** 2 + (^tyc + ^py * ^tby) ** 2)
+                        ELS
+                            ^vm(^r,43) == ^sq * (N S^ra1)
+                        END IF
+                        IF ^jb1 >= 0
+                            ^vm(^r,43) == ^vm(^r,43) - ^sq * (N S^jb1)
+                        END IF
+                        IF ^nc = 2
+                            IF ^ra2 = 0
+                                ^vm(^r,44) == ^sq * ^n0s / SQRTF(1 + (^txc + ^px * ^tax) ** 2 + (^tyc + ^py * ^tby) ** 2)
+                            ELS
+                                ^vm(^r,44) == ^sq * (N S^ra2)
+                            END IF
+                            IF ^jb2 >= 0
+                                ^vm(^r,44) == ^vm(^r,44) - ^sq * (N S^jb2)
+                            END IF
                         END IF
                         ^vm(^r,45) == ^sq * (^px * ^px + ^py * ^py)
                         ^vm(^r,46) == ^sq * ^hf * ^py

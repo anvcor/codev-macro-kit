@@ -128,6 +128,111 @@ export const CASES = [
     ],
   },
   {
+    id: 'tol_manual_cmp',
+    preset: 'e11',
+    project: { name: 'T25CMP', title: '25 F1.8' },
+    modules: {
+      tolt3: { on: true },
+      tolgl: { on: true },
+      comp: { p: { rows: [{ on: true, kind: 'DLT', s1: '13', s2: '', note: '对焦间隔' }] } },
+      tolerance: { p: { cmp: 'CMP DSZ S3..4\ndlt s13   ! 和表里重复，只留一条\ncmp dsx s6..7\nDSY S6..7\nCMP BTX S6..7\nCMP BTY S6..7\n! 注释行\nCMP DLT S17 0.5' } },
+    },
+    expect: [
+      // 表里的 DLT S13 在前，手写的 DSZ S3..4（整组移动）第二，DLT S17 是第三个（松居 / 材料项只用前两个）
+      ['^TF_FOCS == 13', true], ['^TF_FOCB == 0', true], ['^TF_FOC2 == 3', true], ['^TF_FO2B == 4', true],
+      ['^TF_NEC == 1', true], ['^TF_EA(1) == 6', true], ['^TF_EB(1) == 7', true], ['^TF_ED(1) == 1', true], ['^TF_ET(1) == 1', true],
+      ['^TG_FOCS == 13', true], ['^TG_FOCB == 0', true], ['^TG_FOC2 == 3', true], ['^TG_FO2B == 4', true],
+      ['^CMP1_S1 == 6', true], ['^CMP1_S2 == 7', true],
+    ],
+    expectFiles: { 'set_tol.seq': [
+      ['CMP DLT S13   ! 对焦间隔', false], ['CMP DLT S13 ! 对焦间隔', true], ['CMP DSZ S3..4', true], ['CMP DSX S6..7', true], ['CMP DSY S6..7', true],
+      ['CMP BTX S6..7', true], ['CMP BTY S6..7', true], ['CMP DLT S17 0.5', true], ['注释行', false],
+    ] },
+  },
+  {
+    id: 'tol_manual_cmp_dlz_image',
+    preset: 'e11',
+    project: { name: 'T25CMPB' },
+    modules: {
+      tolt3: { on: true, p: { skipComp: false } },
+      tolerance: { p: { cmp: 'CMP DSZ S12..21\nCMP DLZ SI\nCMP DSX S6..7' } },
+    },
+    expect: [
+      ['^TF_FOCS == 12', true], ['^TF_FOCB == 21', true], ['^TF_FOC2 == -1', true], ['^TF_FO2B == 0', true], ['^TF_NEC == 0', true],
+    ],
+    expectFiles: { 'set_tol.seq': [['CMP DSZ S12..21', true], ['CMP DLZ S^si', true]] },
+  },
+  {
+    // CODE V 的 DLZ Sa..b = 每个面各自移动：展开成两个单面补偿器
+    id: 'tol_manual_cmp_dlz_each',
+    preset: 'e11',
+    project: { name: 'T25CMPD' },
+    modules: { tolt3: { on: true }, tolgl: { on: true }, tolerance: { p: { cmp: 'CMP DLZ S3..4' } } },
+    expect: [
+      ['^TF_FOCS == 3', true], ['^TF_FOCB == 3', true], ['^TF_FOC2 == 4', true], ['^TF_FO2B == 4', true],
+      ['^TG_FOCS == 3', true], ['^TG_FOCB == 3', true], ['^TG_FOC2 == 4', true], ['^TG_FO2B == 4', true],
+    ],
+    expectFiles: { 'set_tol.seq': [['CMP DLZ S3..4', true]] },
+  },
+  {
+    id: 'tol_manual_cmp_bad',
+    preset: 'e11',
+    project: { name: 'T25CMPC' },
+    modules: { tolerance: { p: { cmp: 'CMP DSZ 3..4' } } },
+    expectErrors: true,
+  },
+  {
+    id: 'tolt3_field_weights',
+    preset: 'e11',
+    project: { name: 'T25FW' },
+    modules: { tolt3: { on: true, p: { fw: 'list', fwList: '1 1 1 1 1 1 1.5 2 3 3' } } },
+    expect: [['^T3_FWM == 2', true], ['^T3_FWL(7) == 1.5', true], ['^T3_FWL(10) == 3', true], ['^T3_FWL(^t3_i) == 0', true]],
+  },
+  {
+    id: 'tolt3_field_weights_equal',
+    preset: 'e11',
+    project: { name: 'T25FWB' },
+    modules: { tolt3: { on: true, p: { fw: 'equal' } } },
+    expect: [['^T3_FWM == 1', true], ['^T3_FWL(1)', false]],
+  },
+  {
+    id: 'tor_mtf',
+    preset: 'e11',
+    project: { name: 'T25TOR' },
+    modules: { tor: { p: { doTor: true, metric: 'mtf', fre: 30, azi: 'both' } } },
+    expect: [['^do_tor == 1', true], ['^tor_fre == 30', true], ['FRE ^tor_fre', true], ['AZI RAD', true], ['AZI TAN', true], ['PDD UNI', true]],
+  },
+  {
+    // 默认方向 = 切向（设了元件补偿器以后用切向 MTF 50 lp/mm 看）
+    id: 'tor_mtf_default_tan',
+    preset: 'e11',
+    project: { name: 'T25TORC' },
+    modules: { tor: { p: { doTor: true, metric: 'mtf' } } },
+    expect: [['^tor_fre == 50', true], ['AZI TAN', true], ['AZI RAD', false]],
+  },
+  {
+    id: 'tor_rms_default',
+    preset: 'e11',
+    project: { name: 'T25TORB' },
+    expect: [['^do_tor == 0', true], ['FRE ^tor_fre', false], ['^tor_fre', false], ['PDD UNI', true]],
+  },
+  {
+    // 多于两个轴向补偿器：范围展开出来的逐面补偿器排在后面，像面和整组移动优先
+    id: 'tol_cmp_many_axial',
+    preset: 'e11',
+    project: { name: 'T25CMPE' },
+    modules: { tolt3: { on: true }, tolerance: { p: { cmp: 'CMP DLZ S3..4\nCMP DLZ SI\nCMP DSZ SI\nCMP DLT S9..10\nCMP DSZ S^a..^b' } } },
+    expect: [['^TF_FOCS == 0', true], ['^TF_FOC2 == 3', true], ['^TF_FO2B == 3', true]],
+    expectFiles: { 'set_tol.seq': [['CMP DLZ S3..4', true], ['CMP DLZ S^si', true], ['CMP DSZ S^a..^b', true], ['CMP DLT S9..10', true]] },
+  },
+  {
+    id: 'tol_cmp_surface_zero_bad',
+    preset: 'e11',
+    project: { name: 'T25CMPF' },
+    modules: { tolerance: { p: { cmp: 'CMP DLT S0' } } },
+    expectErrors: true,
+  },
+  {
     id: 'tolt3_surf_image',
     preset: 'sns_pure',
     project: { name: 'T25T3B' },

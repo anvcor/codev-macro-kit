@@ -13,23 +13,26 @@
 ! 和 TOR 对照：TOR 用 RMS 波前（FRE NO）时，RS 对应各条 DLV / DLN 的二次系数开方（各视场按 WTF 平均）。
 ! 这里只带轴向补偿器、纯最小二乘，TOR 解补偿量时还顺带压低线性项，所以数值通常是 TOR 的 0.8~1.0 倍，各片的相对大小一致。
 ! ============================================================================
-GBL NUM ^TG_NG ^TG_SF(40) ^TG_TN ^TG_TV ^TG_W(2) ^TG_FOCS ^TG_FOC2 ^TG_ZM ^TG_WR ^TG_WS ^TG_NF
+GBL NUM ^TG_NG ^TG_SF(40) ^TG_TN ^TG_TV ^TG_W(2) ^TG_ZM ^TG_WR ^TG_WS ^TG_NF
+GBL NUM ^TG_XN ^TG_XK(2) ^TG_XS(2) ^TG_XE(2)
 GBL NUM ^TG_RN(40) ^TG_RV(40) ^TG_CA(40) ^TG_CL(40) ^TG_SUMN ^TG_SUMV ^TG_TOT ^TG_BAD
-LCL NUM ^k ^j ^v ^sa ^sb ^sl
+LCL NUM ^k ^j ^v ^sa ^sb ^sl ^m
 LCL STR ^g
 
 ^v == @TOL_GL(1)
 WRI " "
 WRI Q"TOL_GL  return value = '2.5d' waves   (index tolerance '1.5d' x strength '2.2d',  dispersion tolerance '1.4d' x strength '2.2d')" ^v ^TG_TN ^TG_W(1) ^TG_TV ^TG_W(2)
-IF ^TG_FOCS > 0
-   IF (^TG_FOC2 > 0) AND (^TG_FOC2 <> ^TG_FOCS)
-      WRI Q"   refocused by the thicknesses of S'd' and S'd' (two axial compensators)" ^TG_FOCS ^TG_FOC2
-   ELS
-      WRI Q"   refocused by the thickness of S'd'" ^TG_FOCS
+FOR ^m 1 ^TG_XN
+   IF ^TG_XK(^m) = 1
+      WRI Q"   axial compensator 'd': thickness of S'd'" ^m ^TG_XS(^m)
    END IF
-ELS
-   WRI "   refocused at the image surface"
-END IF
+   IF ^TG_XK(^m) = 2
+      WRI Q"   axial compensator 'd': S'd'..'d' moved along the axis" ^m ^TG_XS(^m) ^TG_XE(^m)
+   END IF
+   IF ^TG_XK(^m) = 3
+      WRI Q"   axial compensator 'd': image plane refocus" ^m
+   END IF
+END FOR
 IF ^TG_BAD > 0
    WRI Q"   'd' of 'd' field(s) could not be traced and are left out" ^TG_BAD ^TG_NF
 END IF

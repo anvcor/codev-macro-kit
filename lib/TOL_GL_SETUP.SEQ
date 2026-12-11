@@ -16,12 +16,13 @@
 ! 这些量在优化过程中不变（渐晕系数、波长权重按运行时的镜头取一次）。
 ! 主宏要先设好：^TG_ZM  ^TG_S1  ^TG_S2  ^TG_NF  ^TG_FLD(i)  ^TG_NR  ^TG_NA，见 TOL_GL_DEF.SEQ 文件头。
 ! ============================================================================
-GBL NUM ^TG_S1 ^TG_S2 ^TG_NG ^TG_SF(40) ^TG_TN ^TG_TV ^TG_W(2) ^TG_FOCS ^TG_FOC2 ^TG_ZM
+GBL NUM ^TG_S1 ^TG_S2 ^TG_NG ^TG_SF(40) ^TG_TN ^TG_TV ^TG_W(2) ^TG_FOCS ^TG_FOCB ^TG_FOC2 ^TG_FO2B ^TG_ZM
+GBL NUM ^TG_XN ^TG_XP(2) ^TG_XM(2) ^TG_XI(2) ^TG_XK(2) ^TG_XS(2) ^TG_XE(2)
 GBL NUM ^TG_NF ^TG_FLD(6) ^TG_FW(6)
 GBL NUM ^TG_WR ^TG_WS ^TG_NW ^TG_GW(12) ^TG_SQ(12) ^TG_DM(12,12) ^TG_ONE(12,1) ^TG_STO
 GBL NUM ^TG_NR ^TG_RH(6) ^TG_RQ(6) ^TG_NA ^TG_AC(9) ^TG_AS(9)
 GBL NUM ^TG_RN(40) ^TG_RV(40) ^TG_CA(40) ^TG_CL(40) ^TG_SUMN ^TG_SUMV ^TG_TOT ^TG_BAD ^TG_LASTN ^TG_LASTV
-LCL NUM ^j ^j1 ^k ^s1 ^s2 ^z ^nw ^w ^wr ^ws ^lmin ^lmax ^wl ^lr ^ls ^sw ^cont ^e
+LCL NUM ^j ^j1 ^k ^s1 ^s2 ^z ^nw ^w ^wr ^ws ^lmin ^lmax ^wl ^lr ^ls ^sw ^cont ^e ^m ^ka ^kb ^kk ^nl
 LCL NUM ^ww(12) ^gw(12) ^il(12)
 LCL NUM ^f ^nf ^ymax ^ymin ^y ^fmx ^fmn ^fmd ^best ^n ^dup ^a ^th ^pi ^lst(6)
 LCL STR ^txt
@@ -259,6 +260,73 @@ FOR ^k 1 ^TG_NF
 END FOR
 ^TG_LASTN == 0
 ^TG_LASTV == 0
+
+! ---- 5. 轴向补偿器（最多两个）：整理成"哪个空间的厚度加、哪个空间的厚度减" ----
+!   主宏给的：^TG_FOCS / ^TG_FOCB  第一个：0 / 0 = 像面离焦；c / 0 = Sc 的厚度(CMP DLT)；a / b = S a..b 这一组沿轴移动(CMP DSZ Sa..b；a = b 时就是 CMP DLZ Sa)
+!             ^TG_FOC2 / ^TG_FO2B  第二个：0 / 0 = 没有；-1 / 0 = 像面离焦；其余同上
+!   整理成：  ^TG_XP = 厚度加的那个空间(面号，0 = 物方，像面离焦 = 最后一个面)，^TG_XM = 厚度减的那个(-1 = 没有)，
+!             ^TG_XI = 1 表示像面离焦；^TG_XK：1 = 厚度  2 = 组移动  3 = 像面。组移动的止面读走以后清零。
+^nl == (NUM S) - 1
+^TG_XN == 0
+FOR ^m 1 2
+   IF ^m = 1
+      ^ka == ^TG_FOCS
+      ^kb == ^TG_FOCB
+   ELS
+      ^ka == ^TG_FOC2
+      ^kb == ^TG_FO2B
+   END IF
+   ^kk == 0
+   IF (^ka >= 1) AND (^ka <= ^nl) AND (^kb < 1)
+      ^kk == 1
+   END IF
+   IF (^ka >= 1) AND (^kb >= ^ka) AND (^kb <= ^nl)
+      ^kk == 2
+   END IF
+   IF (^kk = 0) AND (^ka <> 0) AND (^ka <> -1)
+      WRI Q"TOL_GL: axial compensator 'd' (S'd'..'d') does not fit this lens and is ignored" ^m ^ka ^kb
+   END IF
+   IF (^kk = 0) AND ((^m = 1) OR (^ka = -1))
+      ^kk == 3
+   END IF
+   IF ^kk > 0
+      ^TG_XN == ^TG_XN + 1
+      ^TG_XK(^TG_XN) == ^kk
+      ^TG_XS(^TG_XN) == ^ka
+      ^TG_XE(^TG_XN) == ^kb
+      ^TG_XM(^TG_XN) == -1
+      ^TG_XI(^TG_XN) == 0
+      IF ^kk = 1
+         ^TG_XP(^TG_XN) == ^ka
+      END IF
+      IF ^kk = 2
+         ^TG_XP(^TG_XN) == ^ka - 1
+         ^TG_XM(^TG_XN) == ^kb
+      END IF
+      IF ^kk = 3
+         ^TG_XP(^TG_XN) == ^nl
+         ^TG_XI(^TG_XN) == 1
+      END IF
+   END IF
+END FOR
+IF ^TG_XN = 2
+   IF (^TG_XP(1) = ^TG_XP(2)) AND (^TG_XM(1) = ^TG_XM(2))
+      ^TG_XN == 1
+   END IF
+END IF
+^TG_FOCB == 0
+^TG_FO2B == 0
+FOR ^m 1 ^TG_XN
+   IF ^TG_XK(^m) = 1
+      WRI Q"TOL_GL setup: axial compensator 'd' = thickness of S'd' (as CMP DLT)" ^m ^TG_XS(^m)
+   END IF
+   IF ^TG_XK(^m) = 2
+      WRI Q"TOL_GL setup: axial compensator 'd' = S'd'..'d' moved along the axis (as CMP DSZ)" ^m ^TG_XS(^m) ^TG_XE(^m)
+   END IF
+   IF ^TG_XK(^m) = 3
+      WRI Q"TOL_GL setup: axial compensator 'd' = image plane refocus" ^m
+   END IF
+END FOR
 
 WRI Q"TOL_GL setup: 'd' glasses   zoom 'd'   reference W'd' ('d.1d' nm)   short W'd' ('d.1d' nm)" ^TG_NG ^z ^wr ^lr ^ws ^ls
 WRI CONCAT('TOL_GL setup: rays traced at fields', ^txt)

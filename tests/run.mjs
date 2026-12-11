@@ -40,6 +40,21 @@ for (const c of CASES.filter((c) => c.id.includes(filter))) {
       console.log(`     FAIL 期望宏里${want ? '有' : '没有'}：${needle}`);
     }
   }
+  // expectFiles: { 'set_tol.seq': [[文字, 应有/不应有], ...] } —— 检查宏以外的生成文件
+  for (const [fname, list] of Object.entries(c.expectFiles || {})) {
+    const f = r.files.find((x) => x.name === fname);
+    if (!f) {
+      bad++;
+      console.log(`     FAIL 没有生成文件：${fname}`);
+      continue;
+    }
+    for (const [needle, want] of list) {
+      if (f.text.includes(needle) !== want) {
+        bad++;
+        console.log(`     FAIL 期望 ${fname} 里${want ? '有' : '没有'}：${needle}`);
+      }
+    }
+  }
 }
 // 网页界面按 js/app.js 里写死的 LIB_FILES 清单去取 lib/ 的文件（GitHub Pages 没有目录列表）：
 // lib/ 里有、清单里没有的文件，Node 这边能生成，浏览器里会报"函数库文件没找到"。

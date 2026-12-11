@@ -7,13 +7,14 @@
 ! RS 是该条公差引起的 RMS 波前变化里的三阶部分，不带元件补偿组：
 !   偏心 / 倾斜 / 楔角 / 滚动 = 轴上彗差 + 线性像散 / 像面倾斜，"coma" 一列是其中轴上彗差的部分；
 !     Y / X 两列对应 DSY / DSX、BTY / BTX、TRY / TRX、RLY / RLX。
-!   厚度 = 调焦以后剩下的球差、彗差、像散和场曲的变化，只有一个数，写在 Y 列。
+!   厚度 = 轴向补偿器(调焦)补偿以后剩下的球差、彗差、像散和场曲的变化，只有一个数，写在 Y 列。
+! 元件补偿器自己的偏心 / 倾斜条目不在表里(TOL_T3_SETUP 没有生成，见它打印的元件清单)。
 ! ============================================================================
 GBL NUM ^TF_NP ^TF_KIND(150) ^TF_SA(150) ^TF_SB(150) ^TF_VAL(150)
 GBL NUM ^TF_RS(150) ^TF_RSY(150) ^TF_RSX(150) ^TF_CLS(5) ^TF_RSS(5) ^TF_TOT
-GBL NUM ^TF_W(5) ^TF_MODE ^TF_XFOC
+GBL NUM ^TF_W(5) ^TF_MODE ^TF_XN ^TF_XK(2) ^TF_XS(2) ^TF_XE(2)
 GBL NUM ^T3_H2 ^T3_CF ^T3_FORM ^T3_CM(150)
-LCL NUM ^k ^v
+LCL NUM ^k ^v ^m
 LCL STR ^kn
 
 ^v == @TOL_T3(1)
@@ -25,9 +26,17 @@ WRI Q"   2 tilt      BT   '2.3d'    '1.5d'     '1.4d'" ^TF_W(2) ^TF_CLS(2) ^TF_R
 WRI Q"   3 wedge     TR   '2.3d'    '1.5d'     '1.4d'" ^TF_W(3) ^TF_CLS(3) ^TF_RSS(3)
 WRI Q"   4 roll      RL   '2.3d'    '1.5d'     '1.4d'" ^TF_W(4) ^TF_CLS(4) ^TF_RSS(4)
 WRI Q"   5 thickness DLT  '2.3d'    '1.5d'     '1.4d'" ^TF_W(5) ^TF_CLS(5) ^TF_RSS(5)
-IF ^TF_XFOC > 0
-   WRI Q"   thickness refocused by the thickness of S'2d' (that entry is 0 and not counted)" ^TF_XFOC
-END IF
+FOR ^m 1 ^TF_XN
+   IF ^TF_XK(^m) = 1
+      WRI Q"   axial compensator '1d': thickness of S'2d' (that entry is 0 and not counted)" ^m ^TF_XS(^m)
+   END IF
+   IF ^TF_XK(^m) = 2
+      WRI Q"   axial compensator '1d': S'2d'..'2d' moved along the axis" ^m ^TF_XS(^m) ^TF_XE(^m)
+   END IF
+   IF ^TF_XK(^m) = 3
+      WRI Q"   axial compensator '1d': image plane refocus" ^m
+   END IF
+END FOR
 WRI "    #  type  Sa..Sb     value        RS       Y        X       coma"
 FOR ^k 1 ^TF_NP
    ^kn == 'DS '

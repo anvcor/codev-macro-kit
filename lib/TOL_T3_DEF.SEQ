@@ -38,9 +38,14 @@
 !       f4 = (n/Ψ) ½ [ u ub (ΣIII + ΣIV) + ub² ΣII - u² P2 - u ub (P3 + ΣIV) ] + ¾ n u² ub²
 !       P2 = Σ[-Ab A hb Δ(ub/n) + ε hb³ h]   P3 = Σ[-A² hb Δ(ub/n) + ε hb² h²]
 !       P5 = Σ[-A³ hb Δ(1/n²) + h A (2 hb A - h Ab) c Δ(1/n) + ε hb h³]
-!     调焦：二次项(离焦)由调焦用的那个厚度抵消，四次项相应地减掉 g0·F_调焦，g0 = n_k u_k² / (n u²)_调焦；
-!     剩下的 r = δ (F_k - g0 F_调焦) 再让所有视场共用一个离焦量取最小。
-!     调焦默认用像面；^TF_FOCS = c 时用 Sc 的厚度(对应 TOR 的 CMP DLT Sc)，Sc 那一条恒为 0、不进统计。
+!     调焦：二次项(离焦)由轴向补偿器抵消，四次项相应地减掉 g0·C，g0 = n_k u_k² / (补偿器的 n u²)；
+!     剩下的 r = δ (F_k - g0 C) 再让所有视场共用一个离焦量取最小。
+!     轴向补偿器(TOL_T3_SETUP 按 ^TF_FOCS 等整理好，最多两个)：C = F(加的那个厚度) - F(减的那个厚度)
+!       像面离焦：加的 = 最后一个面之后的厚度；CMP DLT Sc：加的 = Sc 的厚度；
+!       CMP DSZ Sa..b(一组沿轴移动；CMP DLZ Sa 是 a = b 的情形)：加的 = S(a-1) 的厚度(a = 1 时是物距)，减的 = Sb 的厚度。
+!       本身就是 CMP DLT 的那个厚度恒为 0、不进统计。
+!     有两个轴向补偿器时多一个自由度：保持离焦为零的组合 D = C_2 - (g_2/g_1) C_1 带来的四次项变化，
+!       取让方差最小的量：方差 = Q(r) - B(r, D)² / Q(D)，Q 是下面这个二次型，B 是它的双线性形式。
 !     方差 = [M11 r1² + 2 M12 r1 β + M22 β²]/3 + r1² K9/180 + r2² K7/72 + r3² K5/24 ，β = r3/4 + r4/2
 !     (M、K 是视场平均，由 TOL_T3_SETUP 算好)。
 !
@@ -75,7 +80,7 @@ FCT @TOL_T3(NUM ^mode)
     GBL NUM ^TF_NP ^TF_KIND(150) ^TF_SA(150) ^TF_SB(150) ^TF_VAL(150)
     GBL NUM ^TF_RS(150) ^TF_RSY(150) ^TF_RSX(150) ^TF_CLS(5) ^TF_RSS(5) ^TF_TOT
     GBL NUM ^TF_S1 ^TF_S2
-    GBL NUM ^TF_W(5) ^TF_MODE ^TF_XFOC
+    GBL NUM ^TF_W(5) ^TF_MODE ^TF_XN ^TF_XA(2) ^TF_XB(2) ^TF_XK(2)
     GBL NUM ^ZM_LIST(20) ^ZM_N
     GBL NUM ^T3_ASP(62) ^T3_H2 ^T3_CF ^T3_FORM ^T3_CM(150)
     GBL NUM ^T3_M11 ^T3_M12 ^T3_M22 ^T3_K9 ^T3_K7 ^T3_K5
@@ -83,11 +88,13 @@ FCT @TOL_T3(NUM ^mode)
     NUM ^cv(62) ^nb(62) ^na(62) ^ubf(62) ^um(62) ^uc(62) ^hm(62) ^hc(62) ^th(62) ^zv(62)
     NUM ^aa(62) ^ab(62) ^du(62) ^dn(62) ^ep(62) ^p1(62) ^p2(62) ^p3(62) ^p4(62)
     NUM ^e1(62) ^e2(62) ^e3(62) ^e4(62) ^gd(62)
-    NUM ^p ^j ^k ^zi ^z ^nl ^np ^jm ^rw ^il ^wz ^nth ^kf ^kc
+    NUM ^p ^j ^k ^zi ^z ^nl ^np ^jm ^rw ^il ^wz ^nth ^pvok ^gmx
     NUM ^c ^n ^h ^u ^hb ^ub ^npv ^up ^ucp ^a ^b ^d ^e ^g ^t ^k4 ^psi ^zz
     NUM ^q1 ^q2 ^q3 ^q4 ^t1 ^t2 ^t3 ^t4 ^w2 ^w3 ^w5 ^dub ^d2 ^uu ^uv ^vv
     NUM ^lo ^hi ^ee ^be ^zp ^hs ^he ^nus ^us ^dv ^w ^as ^x ^s2 ^s3 ^s4 ^cm ^f2
     NUM ^g0 ^r1 ^r2 ^r3 ^r4 ^bt ^cf ^dg
+    NUM ^xc1(2) ^xc2(2) ^xc3(2) ^xc4(2) ^xcg(2) ^xia(2) ^xib(2)
+    NUM ^m ^nc ^pv ^ot ^two ^xd1 ^xd2 ^xd3 ^xd4 ^xa1 ^xa2 ^xa3 ^xa4 ^xdd ^xb ^xbt ^kf1 ^kf2 ^ia ^ib
     NUM ^nn ^st ^rss ^tot ^res
 
     ^nl == (NUM S) - 1
@@ -114,18 +121,44 @@ FCT @TOL_T3(NUM ^mode)
             ^nth == ^nth + 1
         END IF
     END FOR
-    ! 厚度类调焦用的面：0 = 像面
-    ^kf == ^TF_XFOC
-    IF (^kf < 1) OR (^kf > ^TF_S2)
-        ^kf == 0
+    ! 轴向补偿器：下标 1..nl = 该面之后的厚度，61 = 物方，62 = 没有；没有整理过(没跑 SETUP)就按像面离焦
+    ^nc == ^TF_XN
+    IF ^nc > 2
+        ^nc == 2
     END IF
-    ! 要算到哪个面：形式 1 只用到物侧到本元件的和；形式 2 或者厚度用像面调焦时要算到最后一个面
+    IF ^nc < 1
+        ^nc == 1
+        ^xia(1) == ^nl
+        ^xib(1) == 62
+    ELS
+        FOR ^m 1 ^nc
+            ^xia(^m) == ^TF_XA(^m)
+            ^xib(^m) == ^TF_XB(^m)
+        END FOR
+    END IF
+    ! 本身就是 CMP DLT 的那个厚度(标准差统计时不算进去)
+    ^kf1 == 0
+    ^kf2 == 0
+    IF (^TF_XN >= 1) AND (^TF_XK(1) = 1)
+        ^kf1 == ^TF_XA(1)
+    END IF
+    IF (^TF_XN >= 2) AND (^TF_XK(2) = 1)
+        ^kf2 == ^TF_XA(2)
+    END IF
+    ! 要算到哪个面：形式 1 只用到物侧到本元件的和；形式 2 要算到最后一个面；厚度类要算到补偿器用到的面
     ^jm == ^TF_S2
     IF ^T3_FORM = 2
         ^jm == ^nl
     END IF
-    IF (^nth > 0) AND (^kf = 0)
-        ^jm == ^nl
+    IF ^nth > 0
+        FOR ^m 1 ^nc
+            IF (^xia(^m) <= ^nl) AND (^xia(^m) > ^jm)
+                ^jm == ^xia(^m)
+            END IF
+            IF (^xib(^m) <= ^nl) AND (^xib(^m) > ^jm)
+                ^jm == ^xib(^m)
+            END IF
+        END FOR
     END IF
 
     ! ============================ 逐组态 ============================
@@ -136,6 +169,22 @@ FCT @TOL_T3(NUM ^mode)
         ^npv == (IND S0 Z^z)
         ^up == (UMY S0 Z^z)
         ^ucp == (UCY S0 Z^z)
+        IF ^nth > 0
+            ! 物方空间的厚度(下标 61)：前面没有面，只有 ⅜ n (ρu + H ub)⁴ 这一项；下标 62 = 没有
+            ^uu == ^up * ^up
+            ^uv == ^up * ^ucp
+            ^vv == ^ucp * ^ucp
+            ^e1(61) == 0.375 * ^npv * ^uu * ^uu
+            ^e2(61) == 1.5 * ^npv * ^uu * ^uv
+            ^e3(61) == 1.5 * ^npv * ^uu * ^vv
+            ^e4(61) == 0.75 * ^npv * ^uu * ^vv
+            ^gd(61) == ^npv * ^uu
+            ^e1(62) == 0
+            ^e2(62) == 0
+            ^e3(62) == 0
+            ^e4(62) == 0
+            ^gd(62) == 0
+        END IF
         ^zz == 0
         ^q1 == 0
         ^q2 == 0
@@ -218,9 +267,58 @@ FCT @TOL_T3(NUM ^mode)
         ^t2 == ^q2
         ^t3 == ^q3
         ^t4 == ^q4
-        ^kc == ^kf
-        IF ^kc = 0
-            ^kc == ^nl
+        ! ---- 轴向补偿器的四次项向量 C = F(加) - F(减) 和离焦系数；两个时再备好保持离焦为零的组合 D ----
+        ^pv == 1
+        ^two == 0
+        IF ^nth > 0
+            FOR ^m 1 ^nc
+                ^ia == ^xia(^m)
+                ^ib == ^xib(^m)
+                ^xc1(^m) == ^e1(^ia) - ^e1(^ib)
+                ^xc2(^m) == ^e2(^ia) - ^e2(^ib)
+                ^xc3(^m) == ^e3(^ia) - ^e3(^ib)
+                ^xc4(^m) == ^e4(^ia) - ^e4(^ib)
+                ^xcg(^m) == ^gd(^ia) - ^gd(^ib)
+            END FOR
+            IF ^nc = 2
+                ! 离焦系数大的那个用来抵消离焦
+                IF ABSF(^xcg(2)) > ABSF(^xcg(1))
+                    ^pv == 2
+                END IF
+                ^ot == 3 - ^pv
+            END IF
+            ! 抵消离焦的那个补偿器，离焦系数要够大：两个空间的 n u² 几乎相等(单个面移动时会出现)时它调不了焦，
+            ! 这个组态就按"厚度类没有补偿"算，免得 g0 变成一个巨大的数
+            ^ia == ^xia(^pv)
+            ^ib == ^xib(^pv)
+            ^gmx == ABSF(^gd(^ia)) + ABSF(^gd(^ib))
+            ^pvok == 0
+            IF (ABSF(^xcg(^pv)) > 1.0E-30) AND (ABSF(^xcg(^pv)) > 1.0E-6 * ^gmx)
+                ^pvok == 1
+            END IF
+            IF ^nc = 2
+                IF ^pvok = 1
+                    ^t == ^xcg(^ot) / ^xcg(^pv)
+                    ^xd1 == ^xc1(^ot) - ^t * ^xc1(^pv)
+                    ^xd2 == ^xc2(^ot) - ^t * ^xc2(^pv)
+                    ^xd3 == ^xc3(^ot) - ^t * ^xc3(^pv)
+                    ^xd4 == ^xc4(^ot) - ^t * ^xc4(^pv)
+                    ^xbt == ^xd3 / 4 + ^xd4 / 2
+                    ^xb == (^T3_M12 * ^xd1 + ^T3_M22 * ^xbt) / 3
+                    ^xa1 == (^T3_M11 * ^xd1 + ^T3_M12 * ^xbt) / 3 + ^xd1 * ^T3_K9 / 180
+                    ^xa2 == ^xd2 * ^T3_K7 / 72
+                    ^xa3 == ^xd3 * ^T3_K5 / 24 + ^xb / 4
+                    ^xa4 == ^xb / 2
+                    ^xdd == ^xd1 * ^xa1 + ^xd2 * ^xa2 + ^xd3 * ^xa3 + ^xd4 * ^xa4
+                    ! 两个补偿器几乎一样(D 接近 0)时退回一个
+                    ^bt == ^xc3(^ot) / 4 + ^xc4(^ot) / 2
+                    ^x == (^T3_M11 * ^xc1(^ot) ** 2 + 2 * ^T3_M12 * ^xc1(^ot) * ^bt + ^T3_M22 * ^bt * ^bt) / 3
+                    ^x == ^x + ^xc1(^ot) ** 2 * ^T3_K9 / 180 + ^xc2(^ot) ** 2 * ^T3_K7 / 72 + ^xc3(^ot) ** 2 * ^T3_K5 / 24
+                    IF (^xdd > 0) AND (^xdd > 1.0E-10 * ^x)
+                        ^two == 1
+                    END IF
+                END IF
+            END IF
         END IF
 
         ! ---- 逐条目 ----
@@ -315,19 +413,27 @@ FCT @TOL_T3(NUM ^mode)
                 ! 厚度：面 lo 之后的厚度
                 ^lo == ^TF_SA(^p)
                 ^cm == 0
-                IF (^lo <> ^kc) AND (^lo <= ^jm)
+                IF (^lo <= ^jm) AND (^lo <> ^kf1) AND (^lo <> ^kf2)
                     ^g0 == 0
-                    IF ABSF(^gd(^kc)) > 1.0E-30
-                        ^g0 == ^gd(^lo) / ^gd(^kc)
+                    IF ^pvok = 1
+                        ^g0 == ^gd(^lo) / ^xcg(^pv)
+                    END IF
+                    ^r1 == ^e1(^lo) - ^g0 * ^xc1(^pv)
+                    ^r2 == ^e2(^lo) - ^g0 * ^xc2(^pv)
+                    ^r3 == ^e3(^lo) - ^g0 * ^xc3(^pv)
+                    ^r4 == ^e4(^lo) - ^g0 * ^xc4(^pv)
+                    IF ^two = 1
+                        ! 第二个轴向补偿器：减掉 D 上的投影
+                        ^x == (^r1 * ^xa1 + ^r2 * ^xa2 + ^r3 * ^xa3 + ^r4 * ^xa4) / ^xdd
+                        ^r1 == ^r1 - ^x * ^xd1
+                        ^r2 == ^r2 - ^x * ^xd2
+                        ^r3 == ^r3 - ^x * ^xd3
+                        ^r4 == ^r4 - ^x * ^xd4
                     END IF
                     ^t == ^TF_VAL(^p) * ^il
-                    ^r1 == ^t * (^e1(^lo) - ^g0 * ^e1(^kc))
-                    ^r2 == ^t * (^e2(^lo) - ^g0 * ^e2(^kc))
-                    ^r3 == ^t * (^e3(^lo) - ^g0 * ^e3(^kc))
-                    ^r4 == ^t * (^e4(^lo) - ^g0 * ^e4(^kc))
                     ^bt == ^r3 / 4 + ^r4 / 2
                     ^cm == (^T3_M11 * ^r1 * ^r1 + 2 * ^T3_M12 * ^r1 * ^bt + ^T3_M22 * ^bt * ^bt) / 3
-                    ^cm == ^cm + ^r1 * ^r1 * ^T3_K9 / 180 + ^r2 * ^r2 * ^T3_K7 / 72 + ^r3 * ^r3 * ^T3_K5 / 24
+                    ^cm == ^t * ^t * (^cm + ^r1 * ^r1 * ^T3_K9 / 180 + ^r2 * ^r2 * ^T3_K7 / 72 + ^r3 * ^r3 * ^T3_K5 / 24)
                     IF ^cm < 0
                         ^cm == 0
                     END IF
@@ -362,7 +468,7 @@ FCT @TOL_T3(NUM ^mode)
             ^rss == 0
             FOR ^p 1 ^np
                 ! 调焦用的那个厚度自己恒为 0，不进统计
-                IF (^TF_KIND(^p) = ^k) AND ((^k < 5) OR (^TF_SA(^p) <> ^kf))
+                IF (^TF_KIND(^p) = ^k) AND ((^k < 5) OR ((^TF_SA(^p) <> ^kf1) AND (^TF_SA(^p) <> ^kf2)))
                     ^nn == ^nn + 1
                     ^arr(^nn) == ^vt(^p)
                     ^rss == ^rss + ^arr(^nn)

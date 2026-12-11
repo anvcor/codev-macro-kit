@@ -10,13 +10,18 @@
 // 用户不用填面号：
 //   - 玻璃清单在 CODE V 里运行时生成（lib/TOL_GL_SETUP.SEQ：面范围里"面后是玻璃"的面；镜头末尾的平行平板自动排除）。
 //   - 公差量取自「公差宏」模块的折射率 DLN、阿贝数 DLV（和 set_tol.seq 同一份数）。
-//   - 轴向补偿器取自「补偿器」表里的 DLT：第一条 = 调焦，第二条 = 第二个轴向补偿器；没有 DLT（或只有 DLZ）就按像面调焦。
+//   - 轴向补偿器取自「补偿器」表和公差宏卡片里手写的 CMP 行（js/core/comps.js），最多两个：
+//     CMP DLT Sc（厚度）、CMP DSZ Sa..b（一组沿轴移动）、CMP DLZ Sk（单个面沿轴移动）、像面离焦；一个都没有就按像面调焦。
 //   - 视场默认运行时按像高选三个：轴上、中间、最大。
 import { fmt } from '../core/seq.js';
+import { compList, axialComps, axialNote, reportBadComps } from '../core/comps.js';
 
-/** 补偿器表里启用的、面号是数字的 DLT 行 */
-function dltRows(rows) {
-  return (rows || []).filter((r) => r && r.on !== false && r.kind === 'DLT' && /^\d+$/.test(String(r.s1 ?? '').trim()));
+/** 轴向补偿器 → 宏里的一对数：(起, 止)。DLT c = (c, 0)；DSZ a..b = (a, b)；像面 = (img, 0) */
+function axPair(c, img) {
+  if (!c) return [0, 0];
+  if (c.kind === 'IMG') return [img, 0];
+  if (c.kind === 'DLT') return [c.a, 0];
+  return [c.a, c.b];
 }
 
 const num = (v, d) => (Number.isFinite(Number(v)) && String(v ?? '').trim() !== '' ? Number(v) : d);
@@ -28,7 +33,7 @@ export default {
   title: '降敏：材料公差敏感度（nd / vd）',
   summary: '每片玻璃的折射率、色散公差引起的 RMS 波前变化求和作惩罚（和 TOR 的 DLN / DLV 系数对得上）。玻璃自动识别，公差量和调焦补偿器取自公差宏和补偿器表。权重 0 = 关。',
   category: 'desens',
-  version: '1.0.0',
+  version: '1.1.0',
   defaultOn: false,
   libs: ['TOLGLDEF.SEQ', 'TOL_GL_DEF.SEQ', 'TOL_GL_SETUP.SEQ', 'TOL_GL_REPORT.SEQ'],
   params: [
@@ -40,7 +45,7 @@ export default {
     {
       key: 'focus', label: '轴向补偿器', type: 'select', default: 'auto',
       options: [
-        { value: 'auto', label: '自动：补偿器表里的 DLT（最多两条）；没有就按像面调焦' },
+        { value: 'auto', label: '自动：补偿器表和手写 CMP 行里的 DLT / DSZ / DLZ（最多两个）；没有就按像面调焦' },
         { value: 'image', label: '像面调焦（相当于 CMP DLZ SI）' },
         { value: 'surf', label: '指定面的厚度' },
       ],
@@ -71,25 +76,27 @@ export default {
     const abbe = num(tol.abbe, 0.005);
 
     // 轴向补偿器
-    let foc = 0;
-    let foc2 = 0;
+    let ax = [];
     let focNote = '像面调焦';
     if (p.focus === 'surf') {
-      foc = surf(p.focS);
-      foc2 = foc ? surf(p.focS2) : 0;
-      if (foc2 === foc) foc2 = 0;
-      if (!foc && surf(p.focS2)) ctx.warn('材料公差项：只填了第二个轴向补偿器的面号，没有填调焦面，按像面调焦算。');
-      focNote = foc ? `S${foc} 的厚度${foc2 ? `、S${foc2} 的厚度` : ''}（手工指定）` : '像面调焦';
+      const s1 = surf(p.focS);
+      const s2 = surf(p.focS2);
+      if (s1) ax.push({ kind: 'DLT', a: s1 });
+      if (s1 && s2 && s2 !== s1) ax.push({ kind: 'DLT', a: s2 });
+      if (!s1 && s2) ctx.warn('材料公差项：只填了第二个轴向补偿器的面号，没有填调焦面，按像面调焦算。');
+      if (ax.length) focNote = ax.map(axialNote).join(' + ') + '（手工指定）';
     } else if (p.focus !== 'image') {
-      const rows = dltRows(ctx.p('comp').rows);
-      const ss = [...new Set(rows.map((r) => Number(String(r.s1).trim())))].filter((s) => s >= 1);
-      if (ss.length) {
-        foc = ss[0];
-        foc2 = ss.length > 1 ? ss[1] : 0;
-        focNote = `S${foc} 的厚度${foc2 ? `、S${foc2} 的厚度` : ''}（补偿器表的 DLT）`;
-        if (ss.length > 2) ctx.warn(`材料公差项：补偿器表里有 ${ss.length} 条 DLT，最多按两个轴向补偿器算，用了前两条 S${foc}、S${foc2}。`);
+      const cl = compList(ctx);
+      reportBadComps(ctx, cl.bad, '材料公差项');
+      ax = axialComps(cl.list);
+      if (ax.length > 2) {
+        ctx.warn(`材料公差项：有 ${ax.length} 个轴向补偿器，最多按两个算，用了前两个（${ax.slice(0, 2).map(axialNote).join('、')}）。`);
+        ax = ax.slice(0, 2);
       }
+      if (ax.length) focNote = ax.map(axialNote).join(' + ') + '（补偿器表 / 手写 CMP）';
     }
+    const [foc, focB] = axPair(ax[0], 0);
+    const [foc2, foc2B] = axPair(ax[1], -1);
     // 视场
     const toks = tokens(p.fields);
     const auto = !toks.length || (toks.length === 1 && /^auto$/i.test(toks[0]));
@@ -125,9 +132,13 @@ export default {
       '! 每一类的强度（0 = 这一类不进惩罚，报告里照样列出）：nd / vd',
       `^TG_W(1) == ${p.nd ? fmt(num(p.wN, 1)) : 0}`,
       `^TG_W(2) == ${p.vd ? fmt(num(p.wV, 1)) : 0}`,
-      `! 轴向补偿器：${focNote}。^TG_FOCS = 调焦面（0 = 像面），^TG_FOC2 = 第二个（0 = 没有）。要和公差宏的补偿器一致`,
+      `! 轴向补偿器（最多两个，要和公差宏的一致）：${focNote}`,
+      '!   第一个 ^TG_FOCS / ^TG_FOCB：0 / 0 = 像面离焦；c / 0 = Sc 的厚度（CMP DLT）；a / b = S a..b 这一组沿轴移动（CMP DSZ Sa..b；a = b 就是 CMP DLZ Sa）',
+      '!   第二个 ^TG_FOC2 / ^TG_FO2B：0 / 0 = 没有；-1 / 0 = 像面离焦；其余同上',
       `^TG_FOCS == ${foc}`,
+      `^TG_FOCB == ${focB}`,
       `^TG_FOC2 == ${foc2}`,
+      `^TG_FO2B == ${foc2B}`,
       auto
         ? '! 追哪些视场的光线：0 = 运行时按像高自动选三个（轴上、中间、最大）'
         : '! 追哪些视场的光线（镜头里没有的视场号、重复的，运行时会去掉）',
@@ -148,6 +159,10 @@ export default {
       '   IF ^gl_rep = 1',
       '      IN TOL_GL_REPORT',
       '   END IF',
+      'ELS',
+      '   ! 不用这一项时把组移动的止面清掉（平时由 TOL_GL_SETUP 读走后清零）',
+      '   ^TG_FOCB == 0',
+      '   ^TG_FO2B == 0',
       'END IF',
     ];
     const aut = [
@@ -167,7 +182,7 @@ export default {
     return {
       decl: [
         'LCL NUM ^gl_wt ^gl_rep',
-        'GBL NUM ^TG_S1 ^TG_S2 ^TG_TN ^TG_TV ^TG_W(2) ^TG_FOCS ^TG_FOC2 ^TG_ZM ^TG_NF ^TG_FLD(6) ^TG_NR ^TG_NA',
+        'GBL NUM ^TG_S1 ^TG_S2 ^TG_TN ^TG_TV ^TG_W(2) ^TG_FOCS ^TG_FOCB ^TG_FOC2 ^TG_FO2B ^TG_ZM ^TG_NF ^TG_FLD(6) ^TG_NR ^TG_NA',
       ],
       settings,
       pre,

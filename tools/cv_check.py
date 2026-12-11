@@ -453,7 +453,7 @@ def worker(progid, workdir, st, lens_name, macro_name, vars_mode, eng_box):
 
 
 # --------------------------------------------------------------------------- output analysis
-AUT_SUMMARY_RE = re.compile(r"ERR(OR)?\.?\s*F(UNCTION|UNC|\.)|ERROR FUNCTION", re.I)
+AUT_SUMMARY_RE = re.compile(r"ERR(OR)?\.?\s*F(UNCTION|UNC|\.)|ERROR FUNCTION|MANUFACTURING ERRORS?", re.I)
 
 
 def analyse(transcript, sections):
@@ -470,7 +470,7 @@ def analyse(transcript, sections):
                 continue                             # the command text itself, not a message
             is_err = bool(ERR_RE.search(ln))
             if is_err and AUT_SUMMARY_RE.search(ln) and not re.search(r"\*\*\*|Error:|ERROR:|错误", ln):
-                is_err = False                       # AUT "ERROR FUNCTION" column header, not a message
+                is_err = False                       # AUT "ERROR FUNCTION" column header or TOR table heading ("MANUFACTURING ERROR"), not a message
             is_warn = bool(WARN_RE.search(ln)) and not is_err
             if not (is_err or is_warn):
                 continue

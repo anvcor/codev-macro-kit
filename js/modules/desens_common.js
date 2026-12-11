@@ -3,7 +3,7 @@
 // 组态：默认只用优化组态（Z1 = INF）。三阶均匀化和 SNS 在多个组态上一起算，会把 INF 的像质拖下来
 // （用户的经验，E11 起一直只用 Z1），所以只有明确填了别的组态才会多算，并且会给提示。
 import { fmt } from '../core/seq.js';
-import { elementComps } from './comp.js';
+import { compList, elementRanges } from '../core/comps.js';
 
 export default {
   id: 'desens_common',
@@ -21,20 +21,20 @@ export default {
     { key: 's2', label: '统计面范围：止', type: 'number', default: 0, step: 1, help: '0 = (NUM S)-1，即像面前最后一个面' },
   ],
   emit(p, ctx) {
-    const comps = elementComps(ctx.p('comp').rows);
+    const comps = elementRanges(compList(ctx).list);
     if (comps.length > 2) ctx.warn('降敏项只能跳过前两个元件补偿器，其余的会参与统计。');
     const c = [comps[0] || {}, comps[1] || {}];
-    const num = (v) => (/^\d+$/.test(String(v ?? '').trim()) ? String(v).trim() : '0');
+    const num = (v) => (Number.isFinite(v) ? String(v) : '0');
 
     const settings = [
       '! 降敏项统计的面范围（均匀化和敏感度项共用）；范围内的哑面（光阑）自动跳过',
       `^UNI_S1 == ${fmt(p.s1 || 1)}`,
       `^UNI_S2 == ${Number(p.s2) > 0 ? fmt(p.s2) : '(NUM S) - 1'}`,
-      '! 补偿元件的面范围（来自补偿器表；不用的填 0）',
-      `^CMP1_S1 == ${num(c[0].s1)}`,
-      `^CMP1_S2 == ${num(c[0].s2 || c[0].s1)}`,
-      `^CMP2_S1 == ${num(c[1].s1)}`,
-      `^CMP2_S2 == ${num(c[1].s2 || c[1].s1)}`,
+      '! 补偿元件的面范围（来自补偿器表和手写的 CMP 行；不用的填 0）',
+      `^CMP1_S1 == ${num(c[0].a)}`,
+      `^CMP1_S2 == ${num(c[0].b)}`,
+      `^CMP2_S1 == ${num(c[1].a)}`,
+      `^CMP2_S2 == ${num(c[1].b)}`,
     ];
 
     const z = String(p.zooms ?? '').trim();

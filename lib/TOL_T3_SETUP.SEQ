@@ -25,8 +25,20 @@
 !     ^TF_MODE                           1 = 求和   2 = 标准差
 !     ^T3_FORM                           1 = 物侧形式(默认)   2 = 像侧形式(专利的四项式)
 !     ^TF_S1 ^TF_S2                      面范围，0 = 自动
-!     ^TF_FOCS                           厚度类用哪个面的厚度调焦：0 = 像面；c = Sc 的厚度(对应 TOR 的 CMP DLT Sc)。
-!                                        要和公差分析用的调焦补偿器一致。本文件读走以后清零。
+!     轴向补偿器（厚度类用，最多两个；要和公差分析用的补偿器一致。本文件读走以后清零）
+!     ^TF_FOCS ^TF_FOCB                  第一个：FOCS = 0 像面离焦；FOCS = c、FOCB = 0 → Sc 的厚度(CMP DLT Sc)；
+!                                        FOCS = a、FOCB = b → S a..b 这一组沿光轴移动(CMP DSZ Sa..b；a = b 时就是 CMP DLZ Sa)
+!     ^TF_FOC2 ^TF_FO2B                  第二个：FOC2 = 0 没有；-1 像面离焦；其余同上
+!     元件补偿器（最多 4 个；读走以后清零）
+!     ^TF_NEC ^TF_EA(i) ^TF_EB(i)        第 i 个元件补偿器的面范围 S(EA)..(EB)
+!     ^TF_ED(i) ^TF_ET(i)                它有没有偏心(CMP DSX / DSY)、倾斜(CMP BTX / BTY)补偿：1 = 有。
+!                                        面范围和某个元件完全一样时，这个元件自己的偏心 / 倾斜条目不生成
+!                                        （TOR 里它被自己完全补偿，敏感度是 0；也让补偿元件留着像差"杠杆"）。
+!                                        三阶公式不算别的元件被它补偿掉多少。
+!     ^T3_FWM ^T3_FWL(f)                 视场平均用的视场权重（读走以后清零）：0 = 镜头的 WTF（默认）；1 = 各视场相同；
+!                                        2 = 用 ^T3_FWL(f) 里逐个视场给的数（最多 25 个视场，没给的按 0）。
+!                                        镜头的 WTF 通常边缘小，再乘上渐晕折算，边缘视场几乎不进惩罚；
+!                                        想压边缘视场的敏感度（TOR 里边缘视场的累计概率曲线太斜）就用 1 或 2。
 !     ^ZM_LIST ^ZM_N                     参与的变焦组态
 !
 ! 本文件算出：
@@ -43,12 +55,15 @@ GBL NUM ^TF_NP ^TF_KIND(150) ^TF_SA(150) ^TF_SB(150) ^TF_VAL(150)
 GBL NUM ^TF_RS(150) ^TF_RSY(150) ^TF_RSX(150) ^TF_CLS(5) ^TF_RSS(5) ^TF_TOT
 GBL NUM ^TF_S1 ^TF_S2
 GBL NUM ^TF_TDS ^TF_TBT ^TF_TTIR ^TF_TRL ^TF_TGL ^TF_TAIR
-GBL NUM ^TF_W(5) ^TF_MODE ^TF_FOCS ^TF_XFOC
+GBL NUM ^TF_W(5) ^TF_MODE ^TF_FOCS ^TF_FOCB ^TF_FOC2 ^TF_FO2B
+GBL NUM ^TF_XN ^TF_XA(2) ^TF_XB(2) ^TF_XK(2) ^TF_XS(2) ^TF_XE(2)
+GBL NUM ^TF_NEC ^TF_EA(4) ^TF_EB(4) ^TF_ED(4) ^TF_ET(4)
 GBL NUM ^ZM_LIST(20) ^ZM_N
 GBL NUM ^T3_ASP(62) ^T3_H2 ^T3_CF ^T3_FORM ^T3_CM(150)
 GBL NUM ^T3_M11 ^T3_M12 ^T3_M22 ^T3_K9 ^T3_K7 ^T3_K5
 GBL NUM ^T3_NG ^T3_GA(40) ^T3_GB(40)
-LCL NUM ^gf(40) ^i ^j ^k ^g ^is ^ie ^ns ^nl ^np ^s1 ^s2 ^flat ^val ^z
+GBL NUM ^T3_FWM ^T3_FWL(25)
+LCL NUM ^gf(40) ^ge(40) ^i ^j ^k ^g ^is ^ie ^ns ^nl ^np ^s1 ^s2 ^flat ^val ^z ^m ^ka ^kb ^kk ^skd ^skt
 LCL NUM ^f ^nf ^w ^sw ^hf ^sg ^ymx ^yv ^inf ^qa ^qb ^qq ^saa ^sab ^sbb ^saq ^sbq ^sqq
 LCL STR ^ty
 
@@ -126,15 +141,33 @@ END IF
 FOR ^g 1 ^T3_NG
    ^is == ^T3_GA(^g)
    ^ie == ^T3_GB(^g)
+   ^ge(^g) == 0
    IF (^is >= ^s1) AND (^ie <= ^s2)
-      IF ^TF_TDS <> 0
+      ! 这个元件是不是元件补偿器：是的话它自己的偏心 / 倾斜条目不生成
+      ^skd == 0
+      ^skt == 0
+      IF ^TF_NEC > 4
+         ^TF_NEC == 4
+      END IF
+      FOR ^m 1 ^TF_NEC
+         IF (^TF_EA(^m) = ^is) AND (^TF_EB(^m) = ^ie)
+            IF ^TF_ED(^m) <> 0
+               ^skd == 1
+            END IF
+            IF ^TF_ET(^m) <> 0
+               ^skt == 1
+            END IF
+         END IF
+      END FOR
+      ^ge(^g) == ^skd + 2 * ^skt
+      IF (^TF_TDS <> 0) AND (^skd = 0)
          ^np == ^np + 1
          ^TF_KIND(^np) == 1
          ^TF_SA(^np) == ^is
          ^TF_SB(^np) == ^ie
          ^TF_VAL(^np) == ^TF_TDS
       END IF
-      IF ^TF_TBT <> 0
+      IF (^TF_TBT <> 0) AND (^skt = 0)
          ^np == ^np + 1
          ^TF_KIND(^np) == 2
          ^TF_SA(^np) == ^is
@@ -189,15 +222,63 @@ IF ^np > 150
 END IF
 ^TF_NP == ^np
 
-! ---------------------------------------------------------------- 厚度类的调焦（读走后清零）
-^TF_XFOC == 0
-IF (^TF_FOCS >= ^s1) AND (^TF_FOCS <= ^s2)
-   ^TF_XFOC == ^TF_FOCS
-END IF
-IF (^TF_FOCS <> 0) AND (^TF_XFOC = 0)
-   WRI "TOL_T3 note: ^TF_FOCS is outside the surface range - the thickness class uses image refocus."
+! ---------------------------------------------------------------- 轴向补偿器（最多两个；读走后清零）
+! 每个补偿器 = 两个"厚度空间"之差：^TF_XA 那个厚度加、^TF_XB 那个厚度减同一个量。
+! 下标 1..nl = 该面之后的厚度，61 = 物方空间，62 = 没有。^TF_XK：1 = 厚度  2 = 组移动  3 = 像面。
+^TF_XN == 0
+FOR ^m 1 2
+   IF ^m = 1
+      ^ka == ^TF_FOCS
+      ^kb == ^TF_FOCB
+   ELS
+      ^ka == ^TF_FOC2
+      ^kb == ^TF_FO2B
+   END IF
+   ^kk == 0
+   IF (^ka >= 1) AND (^ka <= ^nl) AND (^kb < 1)
+      ^kk == 1
+   END IF
+   IF (^ka >= 1) AND (^kb >= ^ka) AND (^kb <= ^nl)
+      ^kk == 2
+   END IF
+   IF (^kk = 0) AND (^ka <> 0) AND (^ka <> -1)
+      WRI Q"TOL_T3 note: axial compensator 'd' (S'd'..'d') does not fit this lens and is ignored." ^m ^ka ^kb
+   END IF
+   IF (^kk = 0) AND ((^m = 1) OR (^ka = -1))
+      ^kk == 3
+   END IF
+   IF ^kk > 0
+      ^TF_XN == ^TF_XN + 1
+      ^TF_XK(^TF_XN) == ^kk
+      ^TF_XS(^TF_XN) == ^ka
+      ^TF_XE(^TF_XN) == ^kb
+      ^TF_XB(^TF_XN) == 62
+      IF ^kk = 1
+         ^TF_XA(^TF_XN) == ^ka
+      END IF
+      IF ^kk = 2
+         ^TF_XA(^TF_XN) == ^ka - 1
+         IF ^ka = 1
+            ^TF_XA(^TF_XN) == 61
+         END IF
+         ^TF_XB(^TF_XN) == ^kb
+      END IF
+      IF ^kk = 3
+         ^TF_XA(^TF_XN) == ^nl
+      END IF
+   END IF
+END FOR
+! 两个补偿器是同一个时只留一个
+IF ^TF_XN = 2
+   IF (^TF_XA(1) = ^TF_XA(2)) AND (^TF_XB(1) = ^TF_XB(2))
+      ^TF_XN == 1
+   END IF
 END IF
 ^TF_FOCS == 0
+^TF_FOCB == 0
+^TF_FOC2 == 0
+^TF_FO2B == 0
+^TF_NEC == 0
 
 ! ---------------------------------------------------------------- 面型
 FOR ^j 1 60
@@ -257,6 +338,15 @@ FOR ^f 1 ^nf
    END IF
    ^sg == 1 - ((VUY F^f Z^z) + (VLY F^f Z^z)) / 2
    ^w == (WTF F^f)
+   IF ^T3_FWM = 1
+      ^w == 1
+   END IF
+   IF ^T3_FWM = 2
+      ^w == 0
+      IF ^f <= 25
+         ^w == ^T3_FWL(^f)
+      END IF
+   END IF
    ^sw == ^sw + ^w
    ^T3_H2 == ^T3_H2 + ^w * ^hf * ^hf * ^sg**4
    ^T3_CF == ^T3_CF + ^w * ^sg**6
@@ -301,6 +391,12 @@ FOR ^g 1 ^T3_NG
    ^ie == ^T3_GB(^g)
    IF (^is >= ^s1) AND (^ie <= ^s2)
       WRI Q"   element '2d': S'2d'..'2d'  ('1d' surfaces)" ^g ^is ^ie (^ie - ^is + 1)
+      IF (^ge(^g) = 1) OR (^ge(^g) = 3)
+         WRI "                 element compensator (CMP DSX/DSY): its own decentre entry is left out"
+      END IF
+      IF ^ge(^g) >= 2
+         WRI "                 element compensator (CMP BTX/BTY): its own tilt entry is left out"
+      END IF
    ELS
       IF ^gf(^g) = 1
          WRI Q"   element '2d': S'2d'..'2d'  plane-parallel plate - not used" ^g ^is ^ie
@@ -309,9 +405,25 @@ FOR ^g 1 ^T3_NG
       END IF
    END IF
 END FOR
-IF ^TF_XFOC > 0
-   WRI Q"   thickness class: refocus by the thickness of S'2d' (as CMP DLT)" ^TF_XFOC
-ELS
-   WRI "   thickness class: refocus by the image plane"
+FOR ^m 1 ^TF_XN
+   IF ^TF_XK(^m) = 1
+      WRI Q"   thickness class: axial compensator '1d' = thickness of S'2d' (as CMP DLT)" ^m ^TF_XS(^m)
+   END IF
+   IF ^TF_XK(^m) = 2
+      WRI Q"   thickness class: axial compensator '1d' = S'2d'..'2d' moved along the axis (as CMP DSZ)" ^m ^TF_XS(^m) ^TF_XE(^m)
+   END IF
+   IF ^TF_XK(^m) = 3
+      WRI Q"   thickness class: axial compensator '1d' = image plane refocus" ^m
+   END IF
+END FOR
+IF ^T3_FWM = 1
+   WRI "   field weights of the penalty: equal for all fields"
+END IF
+IF ^T3_FWM = 2
+   WRI "   field weights of the penalty: user list (^T3_FWL)"
+END IF
+IF (^T3_FWM <> 1) AND (^T3_FWM <> 2)
+   WRI "   field weights of the penalty: lens WTF"
 END IF
 WRI Q"   field averages: H2 = '1.4d'  coma factor = '1.4d'" ^T3_H2 ^T3_CF
+^T3_FWM == 0
