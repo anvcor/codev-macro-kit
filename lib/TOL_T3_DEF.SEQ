@@ -73,7 +73,21 @@
 !
 !   条目表和视场平均由 TOL_T3_SETUP 生成（元件自动识别），见该文件头。
 !   诊断输出：^TF_RS ^TF_RSY ^TF_RSX ^TF_CLS ^TF_RSS ^TF_TOT，另有 ^T3_CM(k) = 第 k 条的彗差部分。
-!   数组上限：像面号 <= 60，条目 <= 150。只适用于共轴折射系统，只用参考波长。
+!   数组上限：像面号 <= 60，条目 <= 150。只适用于共轴折射系统；单色像差只用参考波长。
+!
+!   色差项（^T3_CHR = 1 时打开，2026-12-11 加；TOL_T3_SETUP 读走后记在 ^T3_CHO）：
+!     元件偏心 / 倾斜会让各波长的像点错开（倍率色差）。多色 RMS 波前里这是一项随波长变的波前倾斜，公共像移只能扣掉它对波长的平均。
+!     近轴公式，不追实光线：各波长追一条近轴边缘光线（起点用参考波长的 HMY S1、UMY S0），每个空间记 P = n u、Q = n (h - z u)；
+!       一组面 a..b 横移 E、绕 z_枢轴 倾斜 β 时，波长 w 的波前倾斜系数 I_w = -E (P_前 - P_后) + β [ (Q_前 - Q_后) + z_枢轴 (P_前 - P_后) ]
+!       （偏折光线和边缘光线的拉格朗日不变量；前 = S(a-1) 之后的空间，后 = Sb 之后的空间）
+!       方差 = ^T3_LAM2 / 4 · Σ_w ws_w (I_w - 平均)²    ws = 归一化的 WTW / λ⁴，^T3_LAM2 = Σ(WTW/λ⁴) / Σ(WTW/λ²)（和 @TOL_DT 相同，TOR 的多色约定）
+!       X 向加这么多，Y 向再乘 ^T3_S2 = <σ²>（渐晕让子午方向的光瞳变窄）。诊断：^T3_CH(k) = 第 k 条的色差部分（X 向）。
+!   拆成多条残差（^T3_SPL，只在求和方式下有效；TOL_T3_SETUP 读走后记在 ^T3_SPM）：
+!     返回值² = Σ ^T3_R(i)²，i = 1..^T3_NR。调用侧用一条只显示的约束调用本函数，其余约束各读一个 ^T3_R(i)，权重都用同一个：
+!     误差函数里的总量和一条约束时完全相同，只是优化器看到的是多行残差（曲率信息更全）。
+!       1 = 按元件：一个元件的偏心 / 倾斜 / 楔角 / 滚动 / 玻璃厚度合成一条，每个空气间隔一条（^T3_GRP 由 SETUP 排好）
+!       2 = 按条目：每条公差一条
+!       3 = 按像差分量：每条偏心类公差 3 条（彗差、像散 + ½场曲、像散，都带符号）加每个波长一条色差；每条厚度 5 条。逐组态各一套
 ! ============================================================================
 
 FCT @TOL_T3(NUM ^mode)
@@ -84,6 +98,11 @@ FCT @TOL_T3(NUM ^mode)
     GBL NUM ^ZM_LIST(20) ^ZM_N
     GBL NUM ^T3_ASP(62) ^T3_H2 ^T3_CF ^T3_FORM ^T3_CM(150)
     GBL NUM ^T3_M11 ^T3_M12 ^T3_M22 ^T3_K9 ^T3_K7 ^T3_K5
+    GBL NUM ^T3_CHO ^T3_NW ^T3_WS(8) ^T3_WQ(8) ^T3_LAM2 ^T3_S2 ^T3_CH(150)
+    GBL NUM ^T3_SPM ^T3_NR ^T3_GRP(150) ^T3_R(600)
+    NUM ^cp(8,62) ^cq(8,62) ^ga(150) ^vh(150)
+    NUM ^chr ^nw ^iw ^j1 ^h1 ^n0 ^n1 ^hh ^nu ^ct ^cg ^cc ^chf ^cs2
+    NUM ^spm ^ir ^wk ^sq1 ^sq2 ^sqc ^l11 ^l21 ^l22 ^k9 ^k7 ^k5
     NUM ^vy(150) ^vx(150) ^vc(150) ^vt(150) ^arr(150) ^cs(5)
     NUM ^cv(62) ^nb(62) ^na(62) ^ubf(62) ^um(62) ^uc(62) ^hm(62) ^hc(62) ^th(62) ^zv(62)
     NUM ^aa(62) ^ab(62) ^du(62) ^dn(62) ^ep(62) ^p1(62) ^p2(62) ^p3(62) ^p4(62)
@@ -109,6 +128,42 @@ FCT @TOL_T3(NUM ^mode)
     END IF
     ^f2 == ^T3_H2 * ^il * ^il
     ^cf == ^T3_CF * ^il * ^il / 288
+    ! 色差项、拆分方式
+    ^chr == 0
+    ^nw == ^T3_NW
+    IF ^nw > 8
+        ^nw == 8
+    END IF
+    IF (^T3_CHO = 1) AND (^nw > 1) AND (^T3_LAM2 > 0)
+        ^chr == 1
+    END IF
+    ^chf == ^T3_LAM2 / 4
+    ^cs2 == ^T3_S2
+    ^spm == 0
+    IF ^TF_MODE = 1
+        ^spm == ^T3_SPM
+    END IF
+    ^ir == 0
+    IF ^spm = 3
+        ^sq1 == SQRTF(2 * ^cf)
+        ^sq2 == SQRTF(^f2 / 12)
+        ^sqc == SQRTF(^chf * (1 + ^cs2))
+        ! 厚度类二次型的分解：(M11 r1² + 2 M12 r1 β + M22 β²)/3 = (l11 r1 + l21 β)² + (l22 β)²
+        ^l11 == 0
+        ^l21 == 0
+        ^l22 == 0
+        IF ^T3_M11 > 0
+            ^l11 == SQRTF(^T3_M11 / 3)
+            ^l21 == ^T3_M12 / (3 * ^l11)
+        END IF
+        ^ct == ^T3_M22 / 3 - ^l21 * ^l21
+        IF ^ct > 0
+            ^l22 == SQRTF(^ct)
+        END IF
+        ^k9 == SQRTF(^T3_K9 / 180)
+        ^k7 == SQRTF(^T3_K7 / 72)
+        ^k5 == SQRTF(^T3_K5 / 24)
+    END IF
     ^nth == 0
     FOR ^p 1 ^np
         ^vt(^p) == 0
@@ -116,6 +171,7 @@ FCT @TOL_T3(NUM ^mode)
             ^vy(^p) == 0
             ^vx(^p) == 0
             ^vc(^p) == 0
+            ^vh(^p) == 0
         END IF
         IF ^TF_KIND(^p) = 5
             ^nth == ^nth + 1
@@ -267,6 +323,39 @@ FCT @TOL_T3(NUM ^mode)
         ^t2 == ^q2
         ^t3 == ^q3
         ^t4 == ^q4
+        ! ---- 色差项：各波长的近轴边缘光线，每个空间的 P = n u、Q = n (h - z u)；下标 j + 1 = Sj 之后的空间，1 = 物方 ----
+        IF ^chr = 1
+            FOR ^iw 1 ^nw
+                ^n0 == (IND S0 Z^z W^iw)
+                ^hh == (HMY S1 Z^z)
+                ^nu == ^n0 * (UMY S0 Z^z)
+                ^cp(^iw,1) == ^nu
+                ^cq(^iw,1) == ^n0 * ^hh
+                FOR ^j 1 ^jm
+                    ^n1 == (IND S^j Z^z W^iw)
+                    ^nu == ^nu - ^hh * ^cv(^j) * (^n1 - ^n0)
+                    ^j1 == ^j + 1
+                    ^cp(^iw,^j1) == ^nu
+                    ^cq(^iw,^j1) == ^n1 * ^hh - ^zv(^j) * ^nu
+                    ^hh == ^hh + ^th(^j) * ^nu / ^n1
+                    ^n0 == ^n1
+                END FOR
+            END FOR
+            ! 减去对波长的加权平均（被公共像移吃掉的那部分），乘 √(波长权重)
+            ^h1 == ^jm + 1
+            FOR ^j 1 ^h1
+                ^ct == 0
+                ^cg == 0
+                FOR ^iw 1 ^nw
+                    ^ct == ^ct + ^T3_WS(^iw) * ^cp(^iw,^j)
+                    ^cg == ^cg + ^T3_WS(^iw) * ^cq(^iw,^j)
+                END FOR
+                FOR ^iw 1 ^nw
+                    ^cp(^iw,^j) == ^T3_WQ(^iw) * (^cp(^iw,^j) - ^ct)
+                    ^cq(^iw,^j) == ^T3_WQ(^iw) * (^cq(^iw,^j) - ^cg)
+                END FOR
+            END FOR
+        END IF
         ! ---- 轴向补偿器的四次项向量 C = F(加) - F(减) 和离焦系数；两个时再备好保持离焦为零的组合 D ----
         ^pv == 1
         ^two == 0
@@ -331,6 +420,8 @@ FCT @TOL_T3(NUM ^mode)
                     ! 单面楔角(绕自己的顶点倾斜 β)：闭式，不走下面的通用循环
                     ! 公差值 > 0 是 TIR [mm]，倾角 = TIR / (2 MAP)；< 0 表示直接给倾角 [rad]
                     ^be == 0
+                    ^ee == 0
+                    ^zp == ^zv(^lo)
                     IF ^TF_VAL(^p) < 0
                         ^be == -^TF_VAL(^p)
                     ELS
@@ -401,18 +492,55 @@ FCT @TOL_T3(NUM ^mode)
                     ^s3 == ^s3 - ^a * ^p2(^hi) - ^b * ^p3(^hi)
                     ^s4 == ^s4 - ^b * ^p4(^hi)
                 END IF
+                IF ^spm = 3
+                    ^wk == ^TF_W(^k) * SQRTF(^wz)
+                END IF
+                ! 色差：各波长的波前倾斜系数（已扣掉对波长的平均）
+                ^cc == 0
+                IF ^chr = 1
+                    ^h1 == ^hi + 1
+                    FOR ^iw 1 ^nw
+                        ^ct == ^cp(^iw,^lo) - ^cp(^iw,^h1)
+                        ^cg == ^be * (^cq(^iw,^lo) - ^cq(^iw,^h1) + ^zp * ^ct) - ^ee * ^ct
+                        ^cc == ^cc + ^cg * ^cg
+                        IF ^spm = 3
+                            ^j1 == ^ir + 3 + ^iw
+                            ^T3_R(^j1) == ^wk * ^sqc * ^cg
+                        END IF
+                    END FOR
+                    ^cc == ^chf * ^cc
+                END IF
                 ^cm == ^cf * ^s2 * ^s2
                 ^t == ^s3 + 0.5 * ^s4
-                ^vt(^p) == ^vt(^p) + ^wz * (2 * ^cm + ^f2 * (^t * ^t + ^s3 * ^s3) / 12)
+                ^vt(^p) == ^vt(^p) + ^wz * (2 * ^cm + ^f2 * (^t * ^t + ^s3 * ^s3) / 12 + ^cc * (1 + ^cs2))
                 IF ^dg = 1
-                    ^vy(^p) == ^vy(^p) + ^wz * (^cm + ^f2 * (^t * ^t / 12 + ^s3 * ^s3 / 24))
-                    ^vx(^p) == ^vx(^p) + ^wz * (^cm + ^f2 * ^s3 * ^s3 / 24)
+                    ^vy(^p) == ^vy(^p) + ^wz * (^cm + ^f2 * (^t * ^t / 12 + ^s3 * ^s3 / 24) + ^cc * ^cs2)
+                    ^vx(^p) == ^vx(^p) + ^wz * (^cm + ^f2 * ^s3 * ^s3 / 24 + ^cc)
                     ^vc(^p) == ^vc(^p) + ^wz * ^cm
+                    ^vh(^p) == ^vh(^p) + ^wz * ^cc
+                END IF
+                IF ^spm = 3
+                    ^j1 == ^ir + 1
+                    ^T3_R(^j1) == ^wk * ^sq1 * ^s2
+                    ^j1 == ^ir + 2
+                    ^T3_R(^j1) == ^wk * ^sq2 * ^t
+                    ^j1 == ^ir + 3
+                    ^T3_R(^j1) == ^wk * ^sq2 * ^s3
+                    ^ir == ^ir + 3
+                    IF ^chr = 1
+                        ^ir == ^ir + ^nw
+                    END IF
                 END IF
             ELS
                 ! 厚度：面 lo 之后的厚度
                 ^lo == ^TF_SA(^p)
                 ^cm == 0
+                IF ^spm = 3
+                    FOR ^iw 1 5
+                        ^j1 == ^ir + ^iw
+                        ^T3_R(^j1) == 0
+                    END FOR
+                END IF
                 IF (^lo <= ^jm) AND (^lo <> ^kf1) AND (^lo <> ^kf2)
                     ^g0 == 0
                     IF ^pvok = 1
@@ -437,6 +565,22 @@ FCT @TOL_T3(NUM ^mode)
                     IF ^cm < 0
                         ^cm == 0
                     END IF
+                    IF ^spm = 3
+                        ^wk == ^TF_W(5) * SQRTF(^wz) * ^t
+                        ^j1 == ^ir + 1
+                        ^T3_R(^j1) == ^wk * (^l11 * ^r1 + ^l21 * ^bt)
+                        ^j1 == ^ir + 2
+                        ^T3_R(^j1) == ^wk * ^l22 * ^bt
+                        ^j1 == ^ir + 3
+                        ^T3_R(^j1) == ^wk * ^k9 * ^r1
+                        ^j1 == ^ir + 4
+                        ^T3_R(^j1) == ^wk * ^k7 * ^r2
+                        ^j1 == ^ir + 5
+                        ^T3_R(^j1) == ^wk * ^k5 * ^r3
+                    END IF
+                END IF
+                IF ^spm = 3
+                    ^ir == ^ir + 5
                 END IF
                 ^vt(^p) == ^vt(^p) + ^wz * ^cm
                 IF ^dg = 1
@@ -483,9 +627,26 @@ FCT @TOL_T3(NUM ^mode)
             ^tot == ^tot + ^TF_W(^k) * ^TF_W(^k) * ^st
         END FOR
     END IF
+    ! ---- 拆成多条残差：按元件 / 按条目的两种在这里合成（按像差分量的已经在上面逐条填好） ----
+    IF (^spm = 1) OR (^spm = 2)
+        FOR ^p 1 ^T3_NR
+            ^ga(^p) == 0
+        END FOR
+        FOR ^p 1 ^np
+            ^j == ^T3_GRP(^p)
+            IF (^j >= 1) AND (^j <= 150)
+                ^k == ^TF_KIND(^p)
+                ^ga(^j) == ^ga(^j) + ^TF_W(^k) * ^TF_W(^k) * ^vt(^p)
+            END IF
+        END FOR
+        FOR ^p 1 ^T3_NR
+            ^T3_R(^p) == SQRTF(^ga(^p))
+        END FOR
+    END IF
     ! ---- 逐条的诊断数组(只在 mode <> 0 时填) ----
     IF ^dg = 1
         FOR ^p 1 ^np
+            ^T3_CH(^p) == SQRTF(^vh(^p))
             ^TF_RSY(^p) == SQRTF(^vy(^p))
             ^TF_RSX(^p) == SQRTF(^vx(^p))
             ^TF_RS(^p) == SQRTF(^vt(^p))

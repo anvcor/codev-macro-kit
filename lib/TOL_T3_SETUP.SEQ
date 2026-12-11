@@ -39,6 +39,9 @@
 !                                        2 = 用 ^T3_FWL(f) 里逐个视场给的数（最多 25 个视场，没给的按 0）。
 !                                        镜头的 WTF 通常边缘小，再乘上渐晕折算，边缘视场几乎不进惩罚；
 !                                        想压边缘视场的敏感度（TOR 里边缘视场的累计概率曲线太斜）就用 1 或 2。
+!     ^T3_CHR                            1 = 加上偏心 / 倾斜带来的倍率色差（近轴，逐波长；读走以后清零，结果记在 ^T3_CHO）
+!     ^T3_SPL                            拆成多条残差：0 = 不拆；1 = 按元件；2 = 按条目；3 = 按像差分量（只在求和方式下有效；
+!                                        读走以后清零，结果记在 ^T3_SPM，条数在 ^T3_NR，见 TOL_T3_DEF 的文件头）
 !     ^ZM_LIST ^ZM_N                     参与的变焦组态
 !
 ! 本文件算出：
@@ -63,8 +66,11 @@ GBL NUM ^T3_ASP(62) ^T3_H2 ^T3_CF ^T3_FORM ^T3_CM(150)
 GBL NUM ^T3_M11 ^T3_M12 ^T3_M22 ^T3_K9 ^T3_K7 ^T3_K5
 GBL NUM ^T3_NG ^T3_GA(40) ^T3_GB(40)
 GBL NUM ^T3_FWM ^T3_FWL(25)
+GBL NUM ^T3_CHR ^T3_SPL ^T3_CHO ^T3_NW ^T3_WS(8) ^T3_WQ(8) ^T3_LAM2 ^T3_S2
+GBL NUM ^T3_SPM ^T3_NR ^T3_GRP(150)
 LCL NUM ^gf(40) ^ge(40) ^i ^j ^k ^g ^is ^ie ^ns ^nl ^np ^s1 ^s2 ^flat ^val ^z ^m ^ka ^kb ^kk ^skd ^skt
 LCL NUM ^f ^nf ^w ^sw ^hf ^sg ^ymx ^yv ^inf ^qa ^qb ^qq ^saa ^sab ^sbb ^saq ^sbq ^sqq
+LCL NUM ^p ^wl ^sl ^swt ^gid ^ndt ^nt5
 LCL STR ^ty
 
 ^ns == (NUM S)
@@ -315,6 +321,7 @@ FOR ^f 1 ^nf
    END IF
 END FOR
 ^sw == 0
+^T3_S2 == 0
 ^T3_H2 == 0
 ^T3_CF == 0
 ^T3_K9 == 0
@@ -348,6 +355,7 @@ FOR ^f 1 ^nf
       END IF
    END IF
    ^sw == ^sw + ^w
+   ^T3_S2 == ^T3_S2 + ^w * ^sg * ^sg
    ^T3_H2 == ^T3_H2 + ^w * ^hf * ^hf * ^sg**4
    ^T3_CF == ^T3_CF + ^w * ^sg**6
    ^T3_K9 == ^T3_K9 + ^w * ^sg**8
@@ -365,6 +373,7 @@ FOR ^f 1 ^nf
    ^sqq == ^sqq + ^w * ^qq * ^qq
 END FOR
 IF ^sw > 0
+   ^T3_S2 == ^T3_S2 / ^sw
    ^T3_H2 == ^T3_H2 / ^sw
    ^T3_CF == ^T3_CF / ^sw
    ^T3_K9 == ^T3_K9 / ^sw
@@ -374,6 +383,7 @@ IF ^sw > 0
    ^T3_M12 == (^sab - ^saq * ^sbq / ^sqq) / ^sw
    ^T3_M22 == (^sbb - ^sbq * ^sbq / ^sqq) / ^sw
 ELS
+   ^T3_S2 == 1
    ^T3_H2 == 0.5
    ^T3_CF == 1
    ^T3_K9 == 1
@@ -382,6 +392,95 @@ ELS
    ^T3_M11 == 0
    ^T3_M12 == 0
    ^T3_M22 == 0.08
+END IF
+
+! ---------------------------------------------------------------- 色差项的波长权重（TOR 的多色约定，和 TOL_DT_SETUP 相同）
+!   ^T3_LAM2 = Σ(WTW/λ⁴) / Σ(WTW/λ²)；^T3_WS(w) = 归一化的 WTW/λ⁴，^T3_WQ = 它的平方根；最多 8 个波长
+^T3_CHO == 0
+^T3_NW == (NUM W)
+IF ^T3_NW > 8
+   IF ^T3_CHR = 1
+      WRI "TOL_T3: more than 8 wavelengths - only the first 8 enter the colour part"
+   END IF
+   ^T3_NW == 8
+END IF
+^swt == 0
+^sl == 0
+FOR ^m 1 ^T3_NW
+   ^wl == (WL W^m) * 1.0E-6
+   ^T3_WS(^m) == (WTW W^m Z^z) / (^wl * ^wl * ^wl * ^wl)
+   ^sl == ^sl + ^T3_WS(^m)
+   ^swt == ^swt + (WTW W^m Z^z) / (^wl * ^wl)
+END FOR
+^T3_LAM2 == 0
+IF (^sl > 0) AND (^swt > 0)
+   ^T3_LAM2 == ^sl / ^swt
+   FOR ^m 1 ^T3_NW
+      ^T3_WS(^m) == ^T3_WS(^m) / ^sl
+      ^T3_WQ(^m) == SQRTF(^T3_WS(^m))
+   END FOR
+   IF (^T3_CHR = 1) AND (^T3_NW > 1)
+      ^T3_CHO == 1
+   END IF
+END IF
+
+! ---------------------------------------------------------------- 拆成多条残差
+^T3_SPM == 0
+^T3_NR == 0
+IF (^T3_SPL >= 1) AND (^T3_SPL <= 3)
+   IF ^TF_MODE = 1
+      ^T3_SPM == ^T3_SPL
+   ELS
+      WRI "TOL_T3: splitting into several residuals only works with the sum statistic - not split."
+   END IF
+END IF
+IF ^T3_SPM = 3
+   ^ndt == 0
+   ^nt5 == 0
+   FOR ^p 1 ^TF_NP
+      IF ^TF_KIND(^p) = 5
+         ^nt5 == ^nt5 + 1
+      ELS
+         ^ndt == ^ndt + 1
+      END IF
+   END FOR
+   ^k == 3
+   IF ^T3_CHO = 1
+      ^k == 3 + ^T3_NW
+   END IF
+   ^T3_NR == ^ZM_N * (^ndt * ^k + ^nt5 * 5)
+   IF ^T3_NR > 600
+      WRI Q"TOL_T3: 'd' aberration components are more than 600 - split by entry instead." ^T3_NR
+      ^T3_SPM == 2
+   END IF
+END IF
+IF ^T3_SPM = 2
+   ^T3_NR == ^TF_NP
+   FOR ^p 1 ^TF_NP
+      ^T3_GRP(^p) == ^p
+   END FOR
+END IF
+IF ^T3_SPM = 1
+   ! 元件号就是组号（没用到的元件那一条恒为 0）；玻璃厚度归它所在的元件，每个空气间隔单独一组
+   ^T3_NR == ^T3_NG
+   FOR ^p 1 ^TF_NP
+      ^gid == 0
+      ^j == ^TF_SA(^p)
+      FOR ^g 1 ^T3_NG
+         IF (^j >= ^T3_GA(^g)) AND (^j <= ^T3_GB(^g))
+            IF (^TF_KIND(^p) < 5) OR (^j < ^T3_GB(^g))
+               ^gid == ^g
+            END IF
+         END IF
+      END FOR
+      IF ^gid = 0
+         IF ^T3_NR < 150
+            ^T3_NR == ^T3_NR + 1
+         END IF
+         ^gid == ^T3_NR
+      END IF
+      ^T3_GRP(^p) == ^gid
+   END FOR
 END IF
 
 ! ---------------------------------------------------------------- 打印识别结果
@@ -426,4 +525,18 @@ IF (^T3_FWM <> 1) AND (^T3_FWM <> 2)
    WRI "   field weights of the penalty: lens WTF"
 END IF
 WRI Q"   field averages: H2 = '1.4d'  coma factor = '1.4d'" ^T3_H2 ^T3_CF
+IF ^T3_CHO = 1
+   WRI Q"   colour part (lateral colour from decentre / tilt, paraxial): on, 'd' wavelengths" ^T3_NW
+END IF
+IF ^T3_SPM = 1
+   WRI Q"   split into 'd' residuals: one per element (decentre + tilt + wedge + roll + glass thickness), one per air space" ^T3_NR
+END IF
+IF ^T3_SPM = 2
+   WRI Q"   split into 'd' residuals: one per tolerance entry" ^T3_NR
+END IF
+IF ^T3_SPM = 3
+   WRI Q"   split into 'd' residuals: signed aberration components of every entry" ^T3_NR
+END IF
+^T3_CHR == 0
+^T3_SPL == 0
 ^T3_FWM == 0

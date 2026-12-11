@@ -193,7 +193,33 @@ export const CASES = [
     preset: 'e11',
     project: { name: 'T25FWB' },
     modules: { tolt3: { on: true, p: { fw: 'equal' } } },
-    expect: [['^T3_FWM == 1', true], ['^T3_FWL(1)', false]],
+    expect: [['^T3_FWM == 1', true], ['^T3_FWL(1)', false], ['@T3RUN', false], ['^T3_CHR', false], ['^T3_SPL', false]],
+  },
+  {
+    // 拆成多条约束 + 倍率色差：驱动约束在前，其余约束运行时生成
+    id: 'tolt3_split_chr',
+    preset: 'e11',
+    project: { name: 'T25T3S' },
+    modules: { tolt3: { on: true, p: { split: 'elem', chr: true } } },
+    expect: [
+      ['^T3_SPL == 1', true], ['^T3_CHR == 1', true], ['@T3RUN == @TOL_T3(0)', true], ['DSP @T3RUN', true], ['$t3_c', true],
+      ['^T3_R(600)', true], ['LCL STR ^t3_n ^t3_c', false], ['含倍率色差', true], ['按元件拆成多条', true],
+    ],
+  },
+  {
+    id: 'tolt3_split_comp',
+    preset: 'e11',
+    project: { name: 'T25T3P' },
+    modules: { tolt3: { on: true, p: { split: 'comp' } } },
+    expect: [['^T3_SPL == 3', true], ['^T3_CHR == 0', true], ['FOR ^t3_i 1 ^T3_NR', true]],
+  },
+  {
+    // 标准差方式不能拆：按一条约束生成
+    id: 'tolt3_split_std',
+    preset: 'e11',
+    project: { name: 'T25T3Q' },
+    modules: { tolt3: { on: true, p: { split: 'entry', mode: 'std' } } },
+    expect: [['@T3RUN', false], ['^T3_SPL', false], ['@TOLT3 == @TOL_T3(0)', true]],
   },
   {
     id: 'tor_mtf',

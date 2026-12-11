@@ -32,7 +32,7 @@ export default {
   title: '降敏：三阶公差敏感度（松居）',
   summary: '元件偏心 / 倾斜、厚度的三阶敏感度求和作惩罚（单面楔角、胶合滚动可选）。元件自动识别，公差量取自公差宏，补偿器取自补偿器表和手写的 CMP 行。权重 0 = 关。',
   category: 'desens',
-  version: '1.1.0',
+  version: '1.2.0',
   defaultOn: false,
   requires: ['desens_common'],
   libs: ['TOLT3DEF.SEQ', 'TOL_T3_DEF.SEQ', 'TOL_T3_SETUP.SEQ', 'TOL_T3_REPORT.SEQ'],
@@ -52,6 +52,17 @@ export default {
         { value: '2', label: '像侧形式（专利的四项式）' },
       ],
     },
+    {
+      key: 'split', label: '拆成多条约束', type: 'select', default: 'none',
+      options: [
+        { value: 'none', label: '不拆：一条约束（原来的写法）' },
+        { value: 'elem', label: '按元件：每个元件一条、每个空气间隔一条' },
+        { value: 'entry', label: '按条目：每条公差一条' },
+        { value: 'comp', label: '按像差分量：彗差、像散、色差各一条（带符号，条数最多）' },
+      ],
+      help: '误差函数里的总量和一条约束时完全相同（各条的平方和 = 原来那个数的平方），只是优化器看到的是多行、知道每一条该往哪边改。只在"求和"方式下有效；约束在运行时按镜头生成，名字 @T3R1、@T3R2 …',
+    },
+    { key: 'chr', label: '加上偏心带来的倍率色差', type: 'bool', default: false, help: '元件偏心 / 倾斜让各波长的像点错开；色差校正靠它的胶合组、高色散元件，不加这一项时敏感度被低估（和 TOR 逐条对：0.26 倍 → 0.92 倍）。近轴公式、逐波长，每次调用多 0.4 毫秒' },
     { key: 'thk', label: '厚度公差也算', type: 'bool', default: true },
     { key: 'wedge', label: '单面楔角也算（可选）', type: 'bool', default: false, help: '每个面一条；默认不算' },
     { key: 'roll', label: '胶合面滚动也算（可选）', type: 'bool', default: false, help: '每个胶合面一条；默认不算' },
@@ -88,7 +99,8 @@ export default {
   ],
   describe(p) {
     const cls = ['偏心', '倾斜', p.wedge ? '楔角' : null, p.roll ? '滚动' : null, p.thk ? '厚度' : null].filter(Boolean).join(' / ');
-    return `降敏 3：三阶公差敏感度 @TOL_T3（${cls}，${p.mode === 'std' ? '标准差' : '求和'}），权重 ${p.wt}`;
+    const spl = { elem: '，按元件拆成多条', entry: '，按条目拆成多条', comp: '，按像差分量拆成多条' }[p.split] ?? '';
+    return `降敏 3：三阶公差敏感度 @TOL_T3（${cls}${p.chr ? '，含倍率色差' : ''}，${p.mode === 'std' ? '标准差' : '求和'}${spl}），权重 ${p.wt}`;
   },
   emit(p, ctx) {
     const tol = ctx.p('tolerance');
@@ -130,6 +142,12 @@ export default {
       ecs = ecs.slice(0, 4);
     }
     if (ctx.cv === '11.5') ctx.warn('三阶公差项 @TOL_T3 只在 CODE V 2026 里跑过，11.5 没有验证。');
+    // 拆成多条约束：只在求和方式下有意义（标准差不是各条的平方和）
+    let spl = { elem: 1, entry: 2, comp: 3 }[p.split] ?? 0;
+    if (spl && p.mode === 'std') {
+      ctx.warn('三阶公差项：拆成多条约束只在"求和"方式下有效，这里选的是标准差，按一条约束生成。');
+      spl = 0;
+    }
     // 降敏用的视场权重
     let fwm = p.fw === 'equal' ? 1 : p.fw === 'list' ? 2 : 0;
     let fwl = [];
@@ -159,6 +177,14 @@ export default {
       `^TF_MODE == ${p.mode === 'std' ? 2 : 1}`,
       '! 公式的形式：1 = 物侧形式（实光线结果的三阶极限）   2 = 像侧形式（专利的四项式）',
       `^T3_FORM == ${String(p.form) === '2' ? 2 : 1}`,
+      ...(p.chr || spl
+        ? [
+            '! 1 = 加上元件偏心 / 倾斜带来的倍率色差（近轴、逐波长）   0 = 只算单色的三阶像差',
+            `^T3_CHR == ${p.chr ? 1 : 0}`,
+            '! 拆成多条约束：0 = 不拆   1 = 按元件   2 = 按条目   3 = 按像差分量（各条的平方和 = 不拆时那个数的平方）',
+            `^T3_SPL == ${spl}`,
+          ]
+        : []),
       '! 每一类的降敏强度（0 = 这一类不进惩罚，报告里照样列出）：偏心 / 倾斜 / 楔角 / 滚动 / 厚度',
       `^TF_W(1) == ${fmt(num(p.wDS, 1))}`,
       `^TF_W(2) == ${fmt(num(p.wBT, 1))}`,
@@ -220,16 +246,42 @@ export default {
       '   ^TF_FO2B == 0',
       '   ^TF_NEC == 0',
       '   ^T3_FWM == 0',
+      ...(p.chr || spl ? ['   ^T3_CHR == 0', '   ^T3_SPL == 0'] : []),
       'END IF',
     ];
-    const aut = [
-      '! >>> 降敏项 3：三阶公差敏感度。一条软约束，目标 0、权重 ^t3_wt；条目表在 AUT 之前生成，优化过程中不变',
-      'IF ^t3_wt <> 0',
-      '   @TOLT3 == @TOL_T3(0)',
-      '   @TOLT3 = 0',
-      '   WTC ^t3_wt',
-      'END IF',
-    ];
+    const aut = !spl
+      ? [
+          '! >>> 降敏项 3：三阶公差敏感度。一条软约束，目标 0、权重 ^t3_wt；条目表在 AUT 之前生成，优化过程中不变',
+          'IF ^t3_wt <> 0',
+          '   @TOLT3 == @TOL_T3(0)',
+          '   @TOLT3 = 0',
+          '   WTC ^t3_wt',
+          'END IF',
+        ]
+      : [
+          '! >>> 降敏项 3：三阶公差敏感度，拆成多条软约束（目标 0、权重都是 ^t3_wt）；条目表在 AUT 之前生成，优化过程中不变',
+          '!     各条的平方和 = 不拆时那个数的平方，误差函数里的总量不变；约束在运行时按镜头生成，名字 @T3R1、@T3R2 …',
+          '! @T3RUN 只显示不约束：它每次把所有条算一遍放进 ^T3_R，下面各条只读数组，所以必须排在最前面',
+          'IF ^t3_wt <> 0',
+          '   IF ^T3_SPM = 0',
+          '      ! 这只镜头上没有拆（见 TOL_T3_SETUP 打印的说明）：一条约束',
+          '      @TOLT3 == @TOL_T3(0)',
+          '      @TOLT3 = 0',
+          '      WTC ^t3_wt',
+          '   ELS',
+          '      @T3RUN == @TOL_T3(0)',
+          '      DSP @T3RUN',
+          '      FOR ^t3_i 1 ^T3_NR',
+          '         ^t3_n == CONCAT("@T3R", NUM_TO_STR(^t3_i))',
+          '         ^t3_c == CONCAT(^t3_n, CONCAT(" == ^T3_R(", CONCAT(NUM_TO_STR(^t3_i), ")")))',
+          '         $t3_c',
+          '         ^t3_c == CONCAT(^t3_n, " = 0")',
+          '         $t3_c',
+          '         WTC ^t3_wt',
+          '      END FOR',
+          '   END IF',
+          'END IF',
+        ];
     const post = [
       '! 优化后的逐条结果（和优化前那张表对照着看）',
       'IF (^t3_wt <> 0) AND (^t3_rep = 1)',
@@ -242,6 +294,8 @@ export default {
         'GBL NUM ^TF_S1 ^TF_S2 ^TF_TDS ^TF_TBT ^TF_TTIR ^TF_TRL ^TF_TGL ^TF_TAIR',
         'GBL NUM ^TF_W(5) ^TF_MODE ^TF_FOCS ^TF_FOCB ^TF_FOC2 ^TF_FO2B ^T3_FORM',
         'GBL NUM ^TF_NEC ^TF_EA(4) ^TF_EB(4) ^TF_ED(4) ^TF_ET(4) ^T3_FWM ^T3_FWL(25)',
+        ...(p.chr || spl ? ['GBL NUM ^T3_CHR ^T3_SPL'] : []),
+        ...(spl ? ['GBL NUM ^T3_SPM ^T3_NR ^T3_R(600)', 'LCL STR ^t3_n ^t3_c'] : []),
       ],
       settings,
       pre,

@@ -7,6 +7,7 @@
 ! RS 是该条公差引起的 RMS 波前变化里的三阶部分，不带元件补偿组：
 !   偏心 / 倾斜 / 楔角 / 滚动 = 轴上彗差 + 线性像散 / 像面倾斜，"coma" 一列是其中轴上彗差的部分；
 !     Y / X 两列对应 DSY / DSX、BTY / BTX、TRY / TRX、RLY / RLX。
+!     "colour" 一列是倍率色差的部分（X 向；只在打开色差项时不为 0），已经含在 RS、Y、X 里。
 !   厚度 = 轴向补偿器(调焦)补偿以后剩下的球差、彗差、像散和场曲的变化，只有一个数，写在 Y 列。
 ! 元件补偿器自己的偏心 / 倾斜条目不在表里(TOL_T3_SETUP 没有生成，见它打印的元件清单)。
 ! ============================================================================
@@ -14,6 +15,7 @@ GBL NUM ^TF_NP ^TF_KIND(150) ^TF_SA(150) ^TF_SB(150) ^TF_VAL(150)
 GBL NUM ^TF_RS(150) ^TF_RSY(150) ^TF_RSX(150) ^TF_CLS(5) ^TF_RSS(5) ^TF_TOT
 GBL NUM ^TF_W(5) ^TF_MODE ^TF_XN ^TF_XK(2) ^TF_XS(2) ^TF_XE(2)
 GBL NUM ^T3_H2 ^T3_CF ^T3_FORM ^T3_CM(150)
+GBL NUM ^T3_CHO ^T3_CH(150) ^T3_SPM ^T3_NR
 LCL NUM ^k ^v ^m
 LCL STR ^kn
 
@@ -37,7 +39,13 @@ FOR ^m 1 ^TF_XN
       WRI Q"   axial compensator '1d': image plane refocus" ^m
    END IF
 END FOR
-WRI "    #  type  Sa..Sb     value        RS       Y        X       coma"
+IF ^T3_CHO = 1
+   WRI "   colour part (lateral colour from decentre / tilt): on"
+END IF
+IF ^T3_SPM > 0
+   WRI Q"   the penalty is split into 'd' residuals (split mode 'd': 1 element / 2 entry / 3 aberration component); their squares add up to the return value squared" ^T3_NR ^T3_SPM
+END IF
+WRI "    #  type  Sa..Sb     value        RS       Y        X       coma     colour"
 FOR ^k 1 ^TF_NP
    ^kn == 'DS '
    IF ^TF_KIND(^k) = 2
@@ -52,6 +60,6 @@ FOR ^k 1 ^TF_NP
    IF ^TF_KIND(^k) = 5
       ^kn == 'DLT'
    END IF
-   WRI Q"  '3d'  '3c'  S'2d'..'2d'  '2.7d'  '1.4d'   '1.4d'   '1.4d'   '1.4d'" ^k ^kn ^TF_SA(^k) ^TF_SB(^k) ^TF_VAL(^k) ^TF_RS(^k) ^TF_RSY(^k) ^TF_RSX(^k) ^T3_CM(^k)
+   WRI Q"  '3d'  '3c'  S'2d'..'2d'  '2.7d'  '1.4d'   '1.4d'   '1.4d'   '1.4d'   '1.4d'" ^k ^kn ^TF_SA(^k) ^TF_SB(^k) ^TF_VAL(^k) ^TF_RS(^k) ^TF_RSY(^k) ^TF_RSX(^k) ^T3_CM(^k) ^T3_CH(^k)
 END FOR
 WRI " "
