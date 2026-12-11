@@ -18,6 +18,7 @@ const LIB_FILES = [
   'TOLT3DEF.SEQ', 'TOL_T3_DEF.SEQ', 'TOL_T3_SETUP.SEQ', 'TOL_T3_REPORT.SEQ',
   'SPHCHRDEF.SEQ', 'SPHCHR_DEF.SEQ', 'SPHCHR_REPORT.SEQ',
   'TOLGLDEF.SEQ', 'TOL_GL_DEF.SEQ', 'TOL_GL_SETUP.SEQ', 'TOL_GL_REPORT.SEQ',
+  'TOLDTDEF.SEQ', 'TOL_DT_DEF.SEQ', 'TOL_DT_SETUP.SEQ', 'TOL_DT_REPORT.SEQ',
 ];
 const LS_CFG = 'cvkit.current'; // 当前配置（自动保存）
 const LS_UI = 'cvkit.ui'; // 界面状态：展开了哪些卡片

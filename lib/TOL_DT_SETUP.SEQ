@@ -1,0 +1,656 @@
+! ============================================================================
+! TOL_DT_SETUP.SEQ
+! @TOL_DT（元件偏心 / 倾斜 / 楔角的公差敏感度，实光线，带补偿器）的准备工作。AUT 之前运行一次（IN TOLDTDEF 之后）。
+! 镜头换了面数、胶合关系，或者改了设置，都要重新 IN 一次。本文件自带元件识别，不依赖别的文件。
+!
+! 元件怎么识别（规则和 TOL_T3_SETUP.SEQ、CODE V 的 DEF TOL 一致）
+!   一个元件(组) = 连续的"面后是玻璃"的面，加上其后第一个"面后是空气"的面；光阑、哑面不属于任何元件；
+!   镜头末尾的平行平板(保护玻璃)自动排除。想手工限定范围才填 ^TD_S1 / ^TD_S2，否则都填 0。
+!
+! 主宏在 IN 本文件之前设置（全部 GBL）：
+!   ^TD_TDS ^TD_TBT ^TD_TTIR        偏心 [mm] / 倾斜 [rad] / 楔角 TIR [mm]，0 = 不生成这一类
+!                                   楔角：TIR > 0 时每个面的倾角 = TIR / (2 MAP)，MAP 取本文件运行时的值；填负数表示直接给倾角 [rad]
+!   ^TD_W(1..3)                     每类的降敏强度：偏心 / 倾斜 / 楔角
+!   ^TD_ZM                          组态
+!   ^TD_S1 ^TD_S2                   面范围，0 = 自动
+!   ^TD_WL                          返回值里"一次项"那部分的权重（见 TOL_DT_DEF.SEQ 的文件头）：0 = 只罚 A'；4 大致相当于 TOR 的统计
+!   ^TD_CMPM                        补偿量的解法（读走以后清零）：0 = TOR 的规则（Σ WTF·(B'² + 0.025·A') 最小）；1 = 只让 A' 最小
+!   ^TD_W0A                         名义波前追几个波长（读走以后清零）：0 = 自动（波长多于 3 个时只追 3 个，其余插值）；1 = 全部波长都追（慢，核对用）
+!   轴向补偿器（CMP DLT / DSZ / DLZ）不用给：它们对偏心 / 倾斜 / 楔角这几类公差不起作用（TOR 里补偿量是 0）。
+!   元件补偿器（最多 4 个；读走以后清零）
+!   ^TD_NEC ^TD_EA(i) ^TD_EB(i)     第 i 个元件补偿器的面范围 S(EA)..(EB)（不一定是一个元件，可以是一整组）
+!   ^TD_ED(i) ^TD_ET(i)             它有没有偏心(CMP DSX / DSY)、倾斜(CMP BTX / BTY，绕 S(EA) 的顶点)补偿：1 = 有
+!   视场
+!   ^TD_NF ^TD_FLD(i)               追哪些视场的光线（最多 6 个）；^TD_NF = 0：自动取 6 个（像高最小、最大、最接近最大值 0.2 / 0.4 / 0.6 / 0.8 倍的）
+!   ^TD_FWM ^TD_FWL(f)              惩罚用的视场权重（读走以后清零）：0 = 镜头的 WTF；1 = 各视场相同；2 = 用 ^TD_FWL(f) 逐个视场给的数
+!                                   解补偿量时固定用镜头的 WTF（和 TOR 一样）；这里的权重只管各视场剩下的量怎么加起来。
+!                                   注意 TOR 解补偿量用的是镜头里全部视场，这里只有追光线的这几个，补偿量会有一点出入。
+!   ^TD_NR ^TD_NA                   每个视场的光线：环带数(3 / 4 / 5) × 方位数(2..6，半个光瞳)，0 = 默认 3 × 4；视场数 × 每个视场的光线 <= 72
+!
+! 本文件算出：
+!   元件表 ^TD_NG ^TD_GA ^TD_GB；条目表 ^TD_NP ^TD_KIND ^TD_SA ^TD_SB ^TD_VAL（类型 1 偏心 2 倾斜 3 楔角）
+!   空间表 ^TD_NSP ^TD_SP(i)：要读光线数据的空间（= 某个面之后的空间，0 = 物方）。前后都是空气的面不折光，
+!          它后面的空间和前面的是同一个，合并掉；所以一般只有"元件数 + 1"个空间要读。
+!   ^TD_IA(k) ^TD_IB(k) ^TD_PV(k)   条目 k 用的两个空间（组前、组后）在空间表里的序号，和倾斜的支点面
+!   组合矩阵 ^TD_TY（空间量 → 条目）、^TD_TCY / ^TD_TCX（空间量 → 补偿器和每个视场的平移 / 像移），见 TOL_DT_DEF.SEQ
+!   光瞳求积点 ^TD_RH ^TD_RQ ^TD_AC ^TD_AS；视场权重 ^TD_FW（解补偿用）、^TD_FA（惩罚用）；^TD_LAM2 = 波数换算
+!   ^TD_MU = 补偿量解法里二次项相对一次项的系数（0.025；0 = 不用一次项）
+!   名义波前用的波长：^TD_WN 个，波长号 ^TD_WI(j)（第 1 个是参考波长），平均权重 ^TD_WC(j)，插值系数 ^TD_LG(j, w)
+! ============================================================================
+GBL NUM ^TD_S1 ^TD_S2 ^TD_ZM ^TD_TDS ^TD_TBT ^TD_TTIR ^TD_W(3)
+GBL NUM ^TD_WL ^TD_CMPM ^TD_MU ^TD_W0A ^TD_WN ^TD_WI(8) ^TD_WC(8) ^TD_LG(8,8)
+GBL NUM ^TD_NEC ^TD_EA(4) ^TD_EB(4) ^TD_ED(4) ^TD_ET(4)
+GBL NUM ^TD_NF ^TD_FLD(6) ^TD_FW(6) ^TD_FA(6) ^TD_FWM ^TD_FWL(25) ^TD_NR ^TD_NA
+GBL NUM ^TD_NG ^TD_GA(40) ^TD_GB(40)
+GBL NUM ^TD_NP ^TD_KIND(80) ^TD_SA(80) ^TD_SB(80) ^TD_VAL(80) ^TD_IA(80) ^TD_IB(80) ^TD_PV(80)
+GBL NUM ^TD_NSP ^TD_SP(40)
+GBL NUM ^TD_NC ^TD_CK(8) ^TD_CA(8) ^TD_CB(8) ^TD_CIA(8) ^TD_CIB(8) ^TD_CSC(8)
+GBL NUM ^TD_RH(6) ^TD_RQ(6) ^TD_AC(8) ^TD_AS(8)
+GBL NUM ^TD_TY(94,80) ^TD_TCY(94,22) ^TD_TCX(94,22)
+GBL NUM ^TD_LAM2 ^TD_WR ^TD_NW ^TD_WQ(8) ^TD_WS(8)
+GBL NUM ^TD_RS(80) ^TD_RSY(80) ^TD_RSX(80) ^TD_CLS(3) ^TD_TOT ^TD_BAD ^TD_LAST ^TD_VF(80,6) ^TD_VG(80,6) ^TD_KY(8,80) ^TD_KX(8,80)
+GBL NUM ^TD_BF(80,6) ^TD_RL(80) ^TD_LIN
+LCL NUM ^gf(40) ^i ^j ^k ^g ^is ^ie ^ns ^nl ^np ^s1 ^s2 ^flat ^val ^z ^m ^ka ^kb ^e
+LCL NUM ^c ^go ^n ^q ^raw(180) ^idx(180) ^nraw ^found ^sc ^ia ^ib
+LCL NUM ^f ^nf ^w ^nw ^wl ^ww ^sw ^sl ^ymax ^ymin ^y ^fmx ^fmn ^best ^fb ^dup ^a ^th ^pi ^lst(6) ^tg(4) ^t
+LCL NUM ^xl(8) ^wmn ^wmx ^wmd ^xa ^xb ^xj ^xi ^pr ^i2
+LCL STR ^ty ^txt
+
+^ns == (NUM S)
+^nl == ^ns - 1
+IF ^nl > 119
+   WRI "TOL_DT WARNING: more than 119 surfaces - arrays in TOL_DT_DEF are too small, do not use."
+END IF
+^z == ^TD_ZM
+IF (^z < 1) OR (^z > (NUM Z))
+   ^z == 1
+   ^TD_ZM == 1
+END IF
+
+! ---------------------------------------------------------------- 元件识别（整只镜头）
+^TD_NG == 0
+^i == 1
+WHI ^i <= ^nl
+   IF (GLA S^i) <> ''
+      ^is == ^i
+      WHI ((GLA S^i) <> '') AND (^i < ^nl)
+         ^i == ^i + 1
+      END WHI
+      ^ie == ^i
+      ^flat == 1
+      FOR ^k ^is ^ie
+         ^ty == (TYP SUR S^k)
+         IF (ABSF((CUY S^k)) > 1.0E-10) OR ((^ty <> 'SPH') AND (^ty <> 'CON'))
+            ^flat == 0
+         END IF
+      END FOR
+      IF ^TD_NG < 40
+         ^TD_NG == ^TD_NG + 1
+         ^TD_GA(^TD_NG) == ^is
+         ^TD_GB(^TD_NG) == ^ie
+         ^gf(^TD_NG) == ^flat
+      END IF
+      ^i == ^ie + 1
+   ELS
+      ^i == ^i + 1
+   END IF
+END WHI
+
+! ---------------------------------------------------------------- 面范围
+^s1 == ^TD_S1
+IF ^s1 < 1
+   ^s1 == 1
+END IF
+^s2 == ^TD_S2
+IF (^s2 < ^s1) OR (^s2 > ^nl)
+   ! 自动：到最后一个不是平行平板的元件为止
+   ^s2 == ^nl
+   ^g == ^TD_NG
+   WHI (^g >= 1) AND (^gf(^g) = 1)
+      ^g == ^g - 1
+   END WHI
+   IF ^g >= 1
+      ^s2 == ^TD_GB(^g)
+   END IF
+END IF
+^TD_S1 == ^s1
+^TD_S2 == ^s2
+
+! ---------------------------------------------------------------- 条目表
+! KIND: 1 = 组偏心   2 = 组倾斜(绕首面顶点)   3 = 单面楔角(绕该面顶点)
+! 补偿元件自己的条目照样生成：最小二乘里它被自己完全补偿，结果是 0（和 TOR 一样）。
+^np == 0
+FOR ^g 1 ^TD_NG
+   ^is == ^TD_GA(^g)
+   ^ie == ^TD_GB(^g)
+   IF (^is >= ^s1) AND (^ie <= ^s2)
+      IF (^TD_TDS <> 0) AND (^np < 80)
+         ^np == ^np + 1
+         ^TD_KIND(^np) == 1
+         ^TD_SA(^np) == ^is
+         ^TD_SB(^np) == ^ie
+         ^TD_PV(^np) == ^is
+         ^TD_VAL(^np) == ^TD_TDS
+      END IF
+      IF (^TD_TBT <> 0) AND (^np < 80)
+         ^np == ^np + 1
+         ^TD_KIND(^np) == 2
+         ^TD_SA(^np) == ^is
+         ^TD_SB(^np) == ^ie
+         ^TD_PV(^np) == ^is
+         ^TD_VAL(^np) == ^TD_TBT
+      END IF
+   END IF
+END FOR
+! 楔角放在后面：条目太多放不下时先保住偏心和倾斜
+^n == 0
+IF ^TD_TTIR <> 0
+   FOR ^g 1 ^TD_NG
+      ^is == ^TD_GA(^g)
+      ^ie == ^TD_GB(^g)
+      IF (^is >= ^s1) AND (^ie <= ^s2)
+         FOR ^k ^is ^ie
+            ! 倾角在这里就算好（优化过程中不再读 MAP，这个数据库项很贵）
+            ^val == -^TD_TTIR
+            IF ^TD_TTIR > 0
+               ^val == 0
+               IF (MAP S^k Z^z) > 0
+                  ^val == ^TD_TTIR / (2 * (MAP S^k Z^z))
+               END IF
+            END IF
+            IF ^np < 80
+               ^np == ^np + 1
+               ^TD_KIND(^np) == 3
+               ^TD_SA(^np) == ^k
+               ^TD_SB(^np) == ^k
+               ^TD_PV(^np) == ^k
+               ^TD_VAL(^np) == ^val
+            ELS
+               ^n == ^n + 1
+            END IF
+         END FOR
+      END IF
+   END FOR
+END IF
+IF ^n > 0
+   WRI Q"TOL_DT WARNING: 'd' wedge entries do not fit (80 entries at most) and are left out." ^n
+END IF
+^TD_NP == ^np
+
+! ---------------------------------------------------------------- 元件补偿器 → 补偿列（最多 8 列：每个补偿器偏心、倾斜各一列）
+IF ^TD_NEC > 4
+   WRI "TOL_DT: more than 4 element compensators - only the first 4 are used"
+   ^TD_NEC == 4
+END IF
+^TD_NC == 0
+FOR ^m 1 ^TD_NEC
+   ^ka == ^TD_EA(^m)
+   ^kb == ^TD_EB(^m)
+   IF (^ka >= 1) AND (^kb >= ^ka) AND (^kb <= ^nl)
+      IF ^TD_ED(^m) <> 0
+         ^TD_NC == ^TD_NC + 1
+         ^TD_CK(^TD_NC) == 1
+         ^TD_CA(^TD_NC) == ^ka
+         ^TD_CB(^TD_NC) == ^kb
+         ^TD_CSC(^TD_NC) == 0.03
+         WRI Q"TOL_DT setup: element compensator S'd'..'d' decentre (as CMP DSX / DSY)" ^ka ^kb
+      END IF
+      IF ^TD_ET(^m) <> 0
+         ^TD_NC == ^TD_NC + 1
+         ^TD_CK(^TD_NC) == 2
+         ^TD_CA(^TD_NC) == ^ka
+         ^TD_CB(^TD_NC) == ^kb
+         ^TD_CSC(^TD_NC) == 0.001
+         WRI Q"TOL_DT setup: element compensator S'd'..'d' tilt about the vertex of S'd' (as CMP BTX / BTY)" ^ka ^kb ^ka
+      END IF
+   ELS
+      WRI Q"TOL_DT: element compensator 'd' (S'd'..'d') does not fit this lens and is ignored" ^m ^ka ^kb
+   END IF
+END FOR
+^TD_NEC == 0
+
+! ---------------------------------------------------------------- 空间表
+! 每个条目 / 补偿列要两个空间：组前 = S(a-1) 之后，组后 = S(b) 之后。前后都是空气的面（光阑、哑面）不折光，退到它前面那个空间。
+^nraw == 0
+FOR ^k 1 ^TD_NP
+   ^nraw == ^nraw + 1
+   ^raw(^nraw) == ^TD_SA(^k) - 1
+   ^nraw == ^nraw + 1
+   ^raw(^nraw) == ^TD_SB(^k)
+END FOR
+FOR ^k 1 ^TD_NC
+   ^nraw == ^nraw + 1
+   ^raw(^nraw) == ^TD_CA(^k) - 1
+   ^nraw == ^nraw + 1
+   ^raw(^nraw) == ^TD_CB(^k)
+END FOR
+^TD_NSP == 0
+^n == 0
+FOR ^q 1 ^nraw
+   ^c == ^raw(^q)
+   ^go == 1
+   WHI (^go = 1) AND (^c >= 1)
+      ^go == 0
+      IF (GLA S^c) = ''
+         IF ^c = 1
+            ^go == 1
+         ELS
+            ^j == ^c - 1
+            IF (GLA S^j) = ''
+               ^go == 1
+            END IF
+         END IF
+      END IF
+      IF ^go = 1
+         ^c == ^c - 1
+      END IF
+   END WHI
+   ^found == 0
+   FOR ^i 1 ^TD_NSP
+      IF ^TD_SP(^i) = ^c
+         ^found == ^i
+      END IF
+   END FOR
+   IF ^found = 0
+      IF ^TD_NSP < 40
+         ^TD_NSP == ^TD_NSP + 1
+         ^TD_SP(^TD_NSP) == ^c
+         ^found == ^TD_NSP
+      ELS
+         ^n == ^n + 1
+         ^found == 1
+      END IF
+   END IF
+   ^idx(^q) == ^found
+END FOR
+IF ^n > 0
+   WRI "TOL_DT WARNING: more than 40 spaces needed - results are wrong. Reduce the surface range or switch the wedge class off."
+END IF
+^q == 0
+FOR ^k 1 ^TD_NP
+   ^q == ^q + 1
+   ^TD_IA(^k) == ^idx(^q)
+   ^q == ^q + 1
+   ^TD_IB(^k) == ^idx(^q)
+END FOR
+FOR ^k 1 ^TD_NC
+   ^q == ^q + 1
+   ^TD_CIA(^k) == ^idx(^q)
+   ^q == ^q + 1
+   ^TD_CIB(^k) == ^idx(^q)
+END FOR
+
+! ---------------------------------------------------------------- 组合矩阵里不随镜头变的部分
+! 空间量的列：1..40 = 各空间的 P（光学方向余弦的横向分量），41..80 = Q（位置 × 光学方向余弦 的"力矩"），
+!             81 82 = 不用，83..88 = 每个视场的常数，89..94 = 每个视场的像移（X 方向那一套里 83..88 = 像移）
+! 偏心 = 量 × (P_前 - P_后)；倾斜、楔角 = 量 × [ (Q_前 - Q_后) + 支点的 z × (P_前 - P_后) ]，带支点的那两个系数每次调用时填。
+^e == ArrayScale(^TD_TY, 0, ^TD_TY)
+^e == ArrayScale(^TD_TCY, 0, ^TD_TCY)
+^e == ArrayScale(^TD_TCX, 0, ^TD_TCX)
+FOR ^k 1 ^TD_NP
+   ^ia == ^TD_IA(^k)
+   ^ib == ^TD_IB(^k)
+   IF ^TD_KIND(^k) <> 1
+      ^ia == ^ia + 40
+      ^ib == ^ib + 40
+   END IF
+   ^TD_TY(^ia,^k) == ^TD_VAL(^k)
+   ^TD_TY(^ib,^k) == -^TD_VAL(^k)
+END FOR
+! 补偿列：1..8 = 元件补偿器，9 10 = 不用，11..16 = 每个视场的常数，17..22 = 每个视场的像移（X：11..16 = 像移）
+! 元件补偿器乘一个量级（0.03 mm / 0.001 rad）只是为了让各列大小接近，对结果没有影响。
+FOR ^k 1 ^TD_NC
+   ^ia == ^TD_CIA(^k)
+   ^ib == ^TD_CIB(^k)
+   ^sc == ^TD_CSC(^k)
+   IF ^TD_CK(^k) <> 1
+      ^ia == ^ia + 40
+      ^ib == ^ib + 40
+   END IF
+   ^TD_TCY(^ia,^k) == ^sc
+   ^TD_TCY(^ib,^k) == -^sc
+   ^TD_TCX(^ia,^k) == ^sc
+   ^TD_TCX(^ib,^k) == -^sc
+END FOR
+FOR ^f 1 6
+   ^i == 82 + ^f
+   ^j == 10 + ^f
+   ^TD_TCY(^i,^j) == 1
+   ^TD_TCX(^i,^j) == 1
+   ^i == 88 + ^f
+   ^j == 16 + ^f
+   ^TD_TCY(^i,^j) == 1
+END FOR
+
+! ---------------------------------------------------------------- 波长：多色权重 WTW / λ²（TOR 的约定），波前以各自波长的波数计
+!   ^TD_LAM2 = Σ(WTW/λ⁴) / Σ(WTW/λ²)：同一个光程差 [mm] 换成"各波长波数的加权均方"要乘的数
+!   ^TD_WS(w) = 归一化的 WTW/λ⁴（色差那几行的波长权重），^TD_WQ = 它的平方根；最多 8 个波长（多出来的不进色差项）
+^nw == (NUM W)
+^sw == 0
+^sl == 0
+FOR ^w 1 ^nw
+   ^wl == (WL W^w) * 1.0E-6
+   ^ww == (WTW W^w Z^z) / (^wl * ^wl)
+   ^sw == ^sw + ^ww
+   ^sl == ^sl + ^ww / (^wl * ^wl)
+END FOR
+^TD_WR == (REF Z^z)
+IF ^sw > 0
+   ^TD_LAM2 == ^sl / ^sw
+ELS
+   ^wl == (WL W^TD_WR) * 1.0E-6
+   ^TD_LAM2 == 1 / (^wl * ^wl)
+END IF
+^TD_NW == ^nw
+IF ^nw > 8
+   WRI "TOL_DT: more than 8 wavelengths - only the first 8 enter the colour part"
+   ^TD_NW == 8
+END IF
+^sl == 0
+FOR ^w 1 ^TD_NW
+   ^wl == (WL W^w) * 1.0E-6
+   ^TD_WS(^w) == (WTW W^w Z^z) / (^wl * ^wl * ^wl * ^wl)
+   ^sl == ^sl + ^TD_WS(^w)
+END FOR
+IF ^sl <= 0
+   ^TD_NW == 0
+ELS
+   FOR ^w 1 ^TD_NW
+      ^TD_WS(^w) == ^TD_WS(^w) / ^sl
+      ^TD_WQ(^w) == SQRTF(^TD_WS(^w))
+   END FOR
+END IF
+
+! ---------------------------------------------------------------- 名义波前用的波长
+!   全部追：节点 = 所有波长（参考波长排第一）。只追 3 个：参考波长、最长、最短（参考波长自己是最长或最短时，第三个取 1/λ² 最居中的），
+!   其余波长的量按 x = 1/λ² 的二次拉格朗日插值：f(w) = Σ_j ^TD_LG(j, w) · f(节点 j)。平均权重 ^TD_WC(j) = Σ_w ^TD_WS(w) · ^TD_LG(j, w)。
+^e == ArrayScale(^TD_LG, 0, ^TD_LG)
+FOR ^w 1 8
+   ^TD_WI(^w) == 0
+   ^TD_WC(^w) == 0
+   ^xl(^w) == 0
+END FOR
+FOR ^w 1 ^TD_NW
+   ^wl == (WL W^w) * 1.0E-6
+   ^xl(^w) == 1.0E-6 / (^wl * ^wl)
+END FOR
+IF ^TD_NW < 1
+   ^TD_WN == 1
+   ^TD_WI(1) == ^TD_WR
+   ^TD_WC(1) == 1
+ELS
+   IF (^TD_NW <= 3) OR (^TD_W0A = 1) OR (^TD_WR > ^TD_NW)
+      ^TD_WN == 1
+      ^TD_WI(1) == ^TD_WR
+      FOR ^w 1 ^TD_NW
+         IF ^w <> ^TD_WR
+            ^TD_WN == ^TD_WN + 1
+            ^TD_WI(^TD_WN) == ^w
+         END IF
+      END FOR
+      IF ^TD_WR > ^TD_NW
+         ! 参考波长排在第 8 个以后（不进色差项）：名义波前只用它自己
+         ^TD_WN == 1
+         FOR ^w 1 ^TD_NW
+            ^TD_LG(1,^w) == 1
+         END FOR
+      ELS
+         FOR ^j 1 ^TD_WN
+            ^w == ^TD_WI(^j)
+            ^TD_LG(^j,^w) == 1
+         END FOR
+      END IF
+   ELS
+      ^wmn == 1
+      ^wmx == 1
+      FOR ^w 1 ^TD_NW
+         IF ^xl(^w) < ^xl(^wmn)
+            ^wmn == ^w
+         END IF
+         IF ^xl(^w) > ^xl(^wmx)
+            ^wmx == ^w
+         END IF
+      END FOR
+      ^wmd == ^TD_WR
+      IF (^wmd = ^wmn) OR (^wmd = ^wmx)
+         ^xa == (^xl(^wmn) + ^xl(^wmx)) / 2
+         ^best == 1.0E30
+         FOR ^w 1 ^TD_NW
+            IF (^w <> ^wmn) AND (^w <> ^wmx)
+               IF ABSF(^xl(^w) - ^xa) < ^best
+                  ^best == ABSF(^xl(^w) - ^xa)
+                  ^wmd == ^w
+               END IF
+            END IF
+         END FOR
+      END IF
+      ^TD_WN == 3
+      ^TD_WI(1) == ^TD_WR
+      ^i2 == 1
+      IF ^wmn <> ^TD_WR
+         ^i2 == ^i2 + 1
+         ^TD_WI(^i2) == ^wmn
+      END IF
+      IF ^wmx <> ^TD_WR
+         ^i2 == ^i2 + 1
+         ^TD_WI(^i2) == ^wmx
+      END IF
+      IF ^i2 < 3
+         ^TD_WI(3) == ^wmd
+      END IF
+      FOR ^w 1 ^TD_NW
+         FOR ^j 1 3
+            ^k == ^TD_WI(^j)
+            ^xj == ^xl(^k)
+            ^pr == 1
+            FOR ^i 1 3
+               IF ^i <> ^j
+                  ^k == ^TD_WI(^i)
+                  ^xi == ^xl(^k)
+                  ^pr == ^pr * (^xl(^w) - ^xi) / (^xj - ^xi)
+               END IF
+            END FOR
+            ^TD_LG(^j,^w) == ^pr
+         END FOR
+      END FOR
+   END IF
+   FOR ^j 1 ^TD_WN
+      ^t == 0
+      FOR ^w 1 ^TD_NW
+         ^t == ^t + ^TD_WS(^w) * ^TD_LG(^j,^w)
+      END FOR
+      ^TD_WC(^j) == ^t
+   END FOR
+END IF
+^TD_W0A == 0
+
+! ---------------------------------------------------------------- 追光线的视场
+^nf == (NUM F)
+IF ^TD_NF < 1
+   ! 自动：像高最小、最大，和最接近最大值 0.2 / 0.4 / 0.6 / 0.8 倍的视场（镜头里视场不够就有几个用几个）
+   ! 视场要够多：补偿量是让各视场的一次项一起变小解出来的，只有两三个轴外视场时补偿器能把它们全消掉，和 TOR（用全部视场）差得远
+   ^ymax == -1
+   ^ymin == 1.0E20
+   ^fmx == 1
+   ^fmn == 1
+   FOR ^f 1 ^nf
+      ^y == ABSF((Y R1 F^f SI Z^z))
+      IF ^y > ^ymax
+         ^ymax == ^y
+         ^fmx == ^f
+      END IF
+      IF ^y < ^ymin
+         ^ymin == ^y
+         ^fmn == ^f
+      END IF
+   END FOR
+   ^TD_NF == 1
+   ^TD_FLD(1) == ^fmn
+   ^tg(1) == 0.2
+   ^tg(2) == 0.4
+   ^tg(3) == 0.6
+   ^tg(4) == 0.8
+   FOR ^t 1 4
+      ^fb == 0
+      ^best == 1.0E20
+      FOR ^f 1 ^nf
+         ^dup == 0
+         IF ^f = ^fmx
+            ^dup == 1
+         END IF
+         FOR ^j 1 ^TD_NF
+            IF ^TD_FLD(^j) = ^f
+               ^dup == 1
+            END IF
+         END FOR
+         IF ^dup = 0
+            ^y == ABSF(ABSF((Y R1 F^f SI Z^z)) - ^tg(^t) * ^ymax)
+            IF ^y < ^best
+               ^best == ^y
+               ^fb == ^f
+            END IF
+         END IF
+      END FOR
+      IF ^fb > 0
+         ^TD_NF == ^TD_NF + 1
+         ^TD_FLD(^TD_NF) == ^fb
+      END IF
+   END FOR
+   IF ^fmx <> ^fmn
+      ^TD_NF == ^TD_NF + 1
+      ^TD_FLD(^TD_NF) == ^fmx
+   END IF
+ELS
+   ! 手工清单：去掉镜头里没有的和重复的
+   IF ^TD_NF > 6
+      WRI "TOL_DT: more than 6 fields - only the first 6 are used"
+      ^TD_NF == 6
+   END IF
+   ^n == 0
+   FOR ^k 1 ^TD_NF
+      ^f == ^TD_FLD(^k)
+      IF (^f < 1) OR (^f > ^nf)
+         WRI Q"TOL_DT: field 'd' is not in this lens - left out" ^f
+      ELS
+         ^dup == 0
+         FOR ^j 1 ^n
+            IF ^lst(^j) = ^f
+               ^dup == 1
+            END IF
+         END FOR
+         IF ^dup = 0
+            ^n == ^n + 1
+            ^lst(^n) == ^f
+         END IF
+      END IF
+   END FOR
+   IF ^n < 1
+      ^n == 1
+      ^lst(1) == 1
+   END IF
+   ^TD_NF == ^n
+   FOR ^k 1 ^n
+      ^TD_FLD(^k) == ^lst(^k)
+   END FOR
+END IF
+^txt == ''
+FOR ^k 1 ^TD_NF
+   ^f == ^TD_FLD(^k)
+   ^TD_FW(^k) == (WTF F^f Z^z)
+   IF ^TD_FW(^k) <= 0
+      ^TD_FW(^k) == 1
+   END IF
+   ^TD_FA(^k) == ^TD_FW(^k)
+   IF ^TD_FWM = 1
+      ^TD_FA(^k) == 1
+   END IF
+   IF ^TD_FWM = 2
+      ^TD_FA(^k) == 0
+      IF ^f <= 25
+         IF ^TD_FWL(^f) > 0
+            ^TD_FA(^k) == ^TD_FWL(^f)
+         END IF
+      END IF
+   END IF
+   ^txt == CONCAT(^txt, CONCAT(' F', NUM_TO_STR(^f)))
+END FOR
+^sw == 0
+FOR ^k 1 ^TD_NF
+   ^sw == ^sw + ^TD_FA(^k)
+END FOR
+IF ^sw <= 0
+   WRI "TOL_DT: all penalty field weights are 0 - the lens WTF is used instead"
+   FOR ^k 1 ^TD_NF
+      ^TD_FA(^k) == ^TD_FW(^k)
+   END FOR
+END IF
+^TD_FWM == 0
+FOR ^f 1 25
+   ^TD_FWL(^f) == 0
+END FOR
+
+! ---------------------------------------------------------------- 光瞳求积点：t = ρ² 上的高斯求积，方位取半个光瞳（x >= 0）
+IF (^TD_NR <> 3) AND (^TD_NR <> 4) AND (^TD_NR <> 5)
+   ^TD_NR == 3
+END IF
+IF (^TD_NA < 2) OR (^TD_NA > 6)
+   ^TD_NA == 4
+END IF
+IF ^TD_NF * ^TD_NR * ^TD_NA > 72
+   WRI Q"TOL_DT: 'd' fields x 'd' rings x 'd' azimuths is more than 72 rays - set back to 3 rings x 4 azimuths" ^TD_NF ^TD_NR ^TD_NA
+   ^TD_NR == 3
+   ^TD_NA == 4
+END IF
+IF ^TD_NR = 3
+   ^TD_RH(1) == SQRTF(0.1127016654)
+   ^TD_RH(2) == SQRTF(0.5)
+   ^TD_RH(3) == SQRTF(0.8872983346)
+   ^TD_RQ(1) == SQRTF(0.2777777778)
+   ^TD_RQ(2) == SQRTF(0.4444444444)
+   ^TD_RQ(3) == SQRTF(0.2777777778)
+END IF
+IF ^TD_NR = 4
+   ^TD_RH(1) == SQRTF(0.0694318442)
+   ^TD_RH(2) == SQRTF(0.3300094782)
+   ^TD_RH(3) == SQRTF(0.6699905218)
+   ^TD_RH(4) == SQRTF(0.9305681558)
+   ^TD_RQ(1) == SQRTF(0.1739274226)
+   ^TD_RQ(2) == SQRTF(0.3260725774)
+   ^TD_RQ(3) == SQRTF(0.3260725774)
+   ^TD_RQ(4) == SQRTF(0.1739274226)
+END IF
+IF ^TD_NR = 5
+   ^TD_RH(1) == SQRTF(0.0469100770)
+   ^TD_RH(2) == SQRTF(0.2307653449)
+   ^TD_RH(3) == SQRTF(0.5)
+   ^TD_RH(4) == SQRTF(0.7692346551)
+   ^TD_RH(5) == SQRTF(0.9530899230)
+   ^TD_RQ(1) == SQRTF(0.1184634425)
+   ^TD_RQ(2) == SQRTF(0.2393143352)
+   ^TD_RQ(3) == SQRTF(0.2844444444)
+   ^TD_RQ(4) == SQRTF(0.2393143352)
+   ^TD_RQ(5) == SQRTF(0.1184634425)
+END IF
+^pi == 3.14159265358979
+FOR ^a 1 ^TD_NA
+   ^th == -^pi / 2 + (^a - 0.5) * ^pi / ^TD_NA
+   ^TD_AC(^a) == COSF(^th)
+   ^TD_AS(^a) == SINF(^th)
+END FOR
+
+! ---------------------------------------------------------------- 补偿量的解法
+^TD_MU == 0.025
+IF ^TD_CMPM = 1
+   ^TD_MU == 0
+   WRI "TOL_DT setup: compensator amounts by plain least squares on the quadratic term"
+END IF
+^TD_CMPM == 0
+IF ^TD_WL < 0
+   ^TD_WL == 0
+END IF
+^e == ArrayScale(^TD_BF, 0, ^TD_BF)
+^TD_LAST == 0
+
+WRI Q"TOL_DT setup: 'd' elements, 'd' entries, 'd' spaces to read, 'd' element-compensator columns   zoom 'd'" ^TD_NG ^TD_NP ^TD_NSP ^TD_NC ^z
+WRI CONCAT('TOL_DT setup: rays traced at fields', ^txt)
+WRI Q"TOL_DT setup: 'd' rings x 'd' azimuths per field (half pupil), nominal wavefront from 'd' of 'd' wavelengths" ^TD_NR ^TD_NA ^TD_WN (NUM W)

@@ -360,6 +360,53 @@ export const CASES = [
     ],
   },
   {
+    id: 'toldt_comp_table_and_cmp',
+    preset: 'e11',
+    project: { name: 'T25DT', title: '25 F1.8' },
+    modules: {
+      toldt: { on: true },
+      tolerance: { p: { dec: 0.03, tilt: 3, cmp: 'CMP DSX S16..17\nCMP DSY S16..17\nCMP DLT S17' } },
+      comp: { p: { rows: [
+        { on: true, kind: 'DLT', s1: '13', s2: '', note: '调焦' },
+        { on: true, kind: 'DS+BT', s1: '6', s2: '7', note: '' },
+      ] } },
+    },
+    expect: [
+      ['@TOLDT == @TOL_DT(0)', true], ['WTC ^dt_wt', true], ['IN TOLDTDEF', true], ['IN TOL_DT_SETUP', true], ['IN TOL_DT_REPORT', true],
+      ['^TD_TDS == 0.03', true], ['^TD_TBT == 3 * 2.90888209E-4', true], ['^TD_TTIR == 0', true], ['^TD_W(1) == 1', true], ['^TD_W(3) == 0', true],
+      ['^TD_NEC == 2', true], ['^TD_EA(1) == 6', true], ['^TD_EB(1) == 7', true], ['^TD_ED(1) == 1', true], ['^TD_ET(1) == 1', true],
+      ['^TD_EA(2) == 16', true], ['^TD_ED(2) == 1', true], ['^TD_ET(2) == 0', true], ['^TD_NF == 0', true], ['^TD_FLD(1)', false],
+      ['^TD_WL == 0', true], ['^TD_CMPM == 0', true], ['^TD_FWM == 0', true], ['^dt_wt == 0.004', true], ['FOCS', false],
+    ],
+  },
+  {
+    id: 'toldt_options',
+    preset: 'sns_pure',
+    project: { name: 'T58DT' },
+    modules: {
+      toldt: { on: true, p: { wt: 0.006, tilt: false, wedge: true, wW: 0.5, wl: 4, cmpm: 'lsq', fields: '1 3 5 7 9 max', fw: 'list', fwList: '1 1 1 1 2 3', report: false } },
+      tolerance: { p: { cmp: 'CMP BTX S5..6\nCMP BTY S5..6' } },
+    },
+    expect: [
+      ['^TD_TBT == 0', true], ['^TD_W(2) == 0', true], ['^TD_W(3) == 0.5', true], ['^TD_WL == 4', true], ['^TD_CMPM == 1', true],
+      ['^TD_NF == 6', true], ['^TD_FLD(6) == ^FMAX', true], ['^TD_FWM == 2', true], ['^TD_FWL(6) == 3', true], ['^dt_rep == 0', true],
+      ['^TD_NEC == 1', true], ['^TD_ED(1) == 0', true], ['^TD_ET(1) == 1', true], ['^dt_wt == 0.006', true],
+    ],
+  },
+  {
+    id: 'toldt_no_comp',
+    preset: 'e11',
+    project: { name: 'T35DT' },
+    modules: { toldt: { on: true, p: { useComp: false, fw: 'equal' } }, tolerance: { p: { cmp: 'CMP DSX S6..7\nCMP DSY S6..7' } } },
+    expect: [['^TD_NEC == 0', true], ['^TD_EA(1)', false], ['^TD_FWM == 1', true]],
+  },
+  {
+    id: 'toldt_off_by_default',
+    preset: 'e11',
+    project: { name: 'T35F14E' },
+    expect: [['@TOL_DT', false], ['IN TOLDTDEF', false]],
+  },
+  {
     id: 'tolgl_off_by_default',
     preset: 'e11',
     project: { name: 'T35F14D' },

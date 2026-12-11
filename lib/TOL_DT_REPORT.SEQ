@@ -1,0 +1,53 @@
+! ============================================================================
+! TOL_DT_REPORT.SEQ
+! 调用一次 @TOL_DT 并打印每条公差（元件偏心 / 倾斜 / 单面楔角）的敏感度。
+! 用法：跑过优化宏(或 IN 过 TOLDTDEF 和 TOL_DT_SETUP)之后  IN TOL_DT_REPORT
+!
+! 各列（一条公差取公差量时，各视场按惩罚用的视场权重平均）：
+!   sqrtA y / x   y 方向、x 方向的公差各自的 √A' [波数]：扰动波前自己的 RMS，已扣掉元件补偿器补回来的部分
+!   total         两个方向合起来 √(A'y + A'x)
+!   |B|           y 方向那条的一次项 |B'| [波数²]（各视场的均方根）：正扰动变差、负扰动变好的那部分；x 方向恒为 0
+! 和 TOR 对照：TOR 用 RMS 波前（FRE NO）、只留一个组态时，sqrtA 对应 DSY / DSX、BTY / BTX、TRY / TRX 各条的二次系数 A 开方，
+!   |B| 对应线性系数 B（AS_BUILT_ABC 的第 4、第 5 个参数）。三只镜头上逐条相关 0.97~0.999。
+!   补偿元件自己的条目是 0（被自己完全补偿）。胶合面上 CODE V 的耦合条目（TRX S8 C + S9 之类）这里没有对应的条目。
+! ============================================================================
+GBL NUM ^TD_NP ^TD_KIND(80) ^TD_SA(80) ^TD_SB(80) ^TD_VAL(80) ^TD_W(3) ^TD_WL ^TD_MU ^TD_ZM ^TD_NF
+GBL NUM ^TD_NC ^TD_CK(8) ^TD_CA(8) ^TD_CB(8)
+GBL NUM ^TD_RS(80) ^TD_RSY(80) ^TD_RSX(80) ^TD_RL(80) ^TD_CLS(3) ^TD_LIN ^TD_TOT ^TD_BAD
+LCL NUM ^k ^v ^m
+LCL STR ^nm
+
+^v == @TOL_DT(0)
+WRI " "
+WRI Q"TOL_DT  return value = '2.5d' waves   (zoom 'd';  strengths: decentre '2.2d'  tilt '2.2d'  wedge '2.2d';  weight of the linear part '2.2d')" ^v ^TD_ZM ^TD_W(1) ^TD_W(2) ^TD_W(3) ^TD_WL
+FOR ^m 1 ^TD_NC
+   IF ^TD_CK(^m) = 1
+      WRI Q"   element compensator: S'd'..'d' decentre" ^TD_CA(^m) ^TD_CB(^m)
+   ELS
+      WRI Q"   element compensator: S'd'..'d' tilt about the vertex of S'd'" ^TD_CA(^m) ^TD_CB(^m) ^TD_CA(^m)
+   END IF
+END FOR
+IF ^TD_NC > 0
+   IF ^TD_MU > 0
+      WRI "   compensator amounts as in TOR: sum over fields of WTF x (B^2 + 0.025 A) is minimum"
+   ELS
+      WRI "   compensator amounts by plain least squares on A (lower bound; TOR gives larger values)"
+   END IF
+END IF
+IF ^TD_BAD > 0
+   WRI Q"   'd' of 'd' field(s) could not be traced and are left out" ^TD_BAD ^TD_NF
+END IF
+WRI "    #  type      surfaces     value        sqrtA y   sqrtA x    total       |B|"
+FOR ^k 1 ^TD_NP
+   ^nm == 'decentre'
+   IF ^TD_KIND(^k) = 2
+      ^nm == 'tilt'
+   END IF
+   IF ^TD_KIND(^k) = 3
+      ^nm == 'wedge'
+   END IF
+   WRI Q"  '3d'  'cccccccc'  S'2d'..'2d'   '1.7d'    '1.4d'    '1.4d'    '1.4d'    '1.4d'" ^k ^nm ^TD_SA(^k) ^TD_SB(^k) ^TD_VAL(^k) ^TD_RSY(^k) ^TD_RSX(^k) ^TD_RS(^k) ^TD_RL(^k)
+END FOR
+WRI Q"   RSS over entries:  decentre '1.4d'   tilt '1.4d'   wedge '1.4d'  waves" SQRTF(^TD_CLS(1)) SQRTF(^TD_CLS(2)) SQRTF(^TD_CLS(3))
+WRI Q"   linear part (field average of the RSS of B over entries) '1.4d' waves^2" ^TD_LIN
+WRI " "

@@ -16,6 +16,7 @@ import uniform from './uniform.js';
 import sns from './sns.js';
 import tolt3 from './tolt3.js';
 import tolgl from './tolgl.js';
+import toldt from './toldt.js';
 import noinfl from './noinfl.js';
 import custom from './custom.js';
 import tolerance from './tolerance.js';
@@ -37,6 +38,7 @@ export const MODULES = [
   sns,
   tolt3,
   tolgl,
+  toldt,
   noinfl,
   custom,
   tolerance,
