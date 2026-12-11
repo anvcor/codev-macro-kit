@@ -150,6 +150,25 @@ export const CASES = [
     ] },
   },
   {
+    // 公差宏：DEF TOL 之前 GCT NO（有拾取的面不生成耦合条目）、结束前 GCT YES；IRR 之后不再用 CYD / CYN 把不规则度改回 0.0001
+    id: 'tol_gct_irr',
+    preset: 'e11',
+    project: { name: 'T25GCT' },
+    modules: {},
+    expectFiles: { 'set_tol.seq': [
+      ['GCT NO', true], ['DEF TOL S^s1..^s2', true], ['GCT YES', true], ['IRR S^s1..^s2  ^t_irr', true], ['^t_irr    == 0.5 ', true],
+      ['CYD S^s1', false], ['CYN S^s1', false], ['DLR S^s1..^s2  0.0001', true],
+    ] },
+  },
+  {
+    // 不规则度填 0 = 不计入（CODE V 不接受 0，写成极小值）
+    id: 'tol_irr_off',
+    preset: 'e11',
+    project: { name: 'T25IRR0' },
+    modules: { tolerance: { p: { irr: 0 } } },
+    expectFiles: { 'set_tol.seq': [['^t_irr    == 0.0001', true], ['IRR S^s1..^s2  ^t_irr', true], ['GCT NO', true]] },
+  },
+  {
     id: 'tol_manual_cmp_dlz_image',
     preset: 'e11',
     project: { name: 'T25CMPB' },

@@ -1,4 +1,6 @@
 // tolerance — 公差宏 set_tol.seq（基于 set_tol_v2）：DEF TOL 自动分组 + 单面公差覆盖 + TSF 缩放组公差
+// 1.2.0：DEF TOL 之前 GCT NO（有拾取 / 相同控制码的面不再生成耦合条目，否则按面号的覆盖改不到它们，
+//        DEF TOL 的默认值会留在表里）；去掉 IRR 后面的 CYD / CYN 覆盖（IRR 就是 CYD + CYN，那两行把不规则度又改成了 0.0001）。
 // 补偿器 = "补偿器"表 + 本卡片里手写的 CMP 行（js/core/comps.js 统一解析，优化宏的降敏项读的是同一份）。
 import { fmt } from '../core/seq.js';
 import { compList } from '../core/comps.js';
@@ -12,9 +14,9 @@ const GRADES = {
 export default {
   id: 'tolerance',
   title: '公差宏 set_tol.seq',
-  summary: 'set_tol_v2 的写法：DEF TOL 自动分组 → 单面公差覆盖 → TLI 读组公差编号后 TSF 缩放 → 补偿器。',
+  summary: 'set_tol_v2 的写法：DEF TOL 自动分组 → 单面公差覆盖 → TLI 读组公差编号后 TSF 缩放 → 补偿器。有拾取的面不生成耦合条目（GCT NO）。',
   category: 'tol',
-  version: '1.1.0',
+  version: '1.2.0',
   defaultOn: true,
   params: [
     { key: 'file', label: '文件名', type: 'text', default: 'set_tol.seq' },
@@ -29,7 +31,7 @@ export default {
     { key: 's1', label: '第一个光学面', type: 'number', default: 1, step: 1 },
     { key: 's2', label: '最后一个光学面', type: 'number', default: 0, step: 1, help: '0 = (NUM S)-1；有保护玻璃/哑面时填实际最后一个光学面' },
     { key: 'fringe', label: '面形光圈 DLF [fringes]', type: 'number', default: 3, step: 0.5 },
-    { key: 'irr', label: '不规则度 IRR [fringes]', type: 'number', default: 0.5, step: 0.1 },
+    { key: 'irr', label: '不规则度 IRR [fringes]', type: 'number', default: 0.5, step: 0.1, help: 'CODE V 里 IRR = CYN + CYD（0° 和 45° 两个方向的柱面不规则度各给这个值）。填 0 = 不计入' },
     { key: 'index', label: '折射率 DLN', type: 'number', default: 0.0003, step: 0.0001 },
     { key: 'abbe', label: '阿贝数 DLV [分数]', type: 'number', default: 0.005, step: 0.001 },
     { key: 'thkGl', label: '镜片中心厚 DLT [mm]', type: 'number', default: 0.03, step: 0.005 },
@@ -87,7 +89,9 @@ export default {
       '',
       '! ---- 单面公差 ----',
       `^t_fringe == ${fmt(p.fringe)}     ! 面形光圈 power        [fringes]`,
-      `^t_irr    == ${fmt(p.irr)}     ! 面不规则度 IRR        [fringes]`,
+      Number(p.irr) > 0
+        ? `^t_irr    == ${fmt(p.irr)}     ! 面不规则度 IRR        [fringes]（= CYN + CYD 各给这个值）`
+        : '^t_irr    == 0.0001  ! 面不规则度 IRR：不计入（CODE V 不接受 0，给一个可忽略的极小值）',
       `^t_index  == ${fmt(p.index)}  ! 折射率 DLN`,
       `^t_abbe   == ${fmt(p.abbe)}   ! 阿贝数 DLV【分数】0.005 = 0.5%`,
       `^t_thk_gl == ${fmt(p.thkGl)}    ! 镜片中心厚度 DLT      [mm]（该面之后为玻璃）`,
@@ -121,12 +125,17 @@ export default {
       'FRW 546.1',
       '',
       '! ---- 1. CODE V 自动分组生成默认公差 ----',
+      '!  GCT NO：镜头里有拾取（PIK，比如前后两面半径相同的镜片）或相同控制码的面时，CODE V 默认把这些面的公差',
+      '!  绑成一条耦合条目（DLF S3 C + DLF S4）。下面按面号的覆盖改不到耦合条目，只会另外再加一条，',
+      '!  DEF TOL 的默认值（光圈 5、TIR 0.025、DLR 0.025、不规则度 1 …）就留在公差表里。',
+      '!  关掉以后每个面各自一条，和没有拾取时一样；镜头里的拾取本身不动。宏结束前恢复成 GCT YES。',
+      'GCT NO',
       'DEF TOL S^s1..^s2',
       '',
       '! ---- 2. 单面类公差：直接按面号覆盖 ----',
       '!  注意：DLF/IRR/DLN/DLV/TIR 在空气面上无效，CODE V 会自动跳过并给 Warning，属正常现象。',
       'DLF S^s1..^s2  ^t_fringe',
-      'IRR S^s1..^s2  ^t_irr',
+      'IRR S^s1..^s2  ^t_irr      ! IRR = CYN + CYD：这一行同时换掉 DEF TOL 给这两项的默认值',
       'DLN S^s1..^s2  ^t_index',
       'DLV S^s1..^s2  ^t_abbe',
     );
@@ -143,8 +152,6 @@ export default {
     }
     L.push(
       'DLR S^s1..^s2  0.0001     ! 清掉 DEF TOL 自动生成、和 DLF 重复计入的半径公差（不接受 0，给一个可忽略的极小值）',
-      'CYD S^s1..^s2  0.0001     ! 清掉 DEF TOL 自动生成的 45° 不规则度',
-      'CYN S^s1..^s2  0.0001     ! 清掉 DEF TOL 自动生成的 0° 不规则度',
       '',
       '! ---- 2b. 厚度公差：DLT 按该面之后是玻璃还是空气分别赋值 ----',
       "!  (GLA S#) 返回该面之后的玻璃名；空气面返回空字符串 ''",
@@ -230,6 +237,8 @@ export default {
       '',
       '! ---- 4. 补偿器（补偿器表 + 手写）----',
       ...(comps.length ? comps : ['! （没有补偿器）']),
+      '',
+      'GCT YES                   ! 恢复 CODE V 的默认设置（已经生成的公差不受影响）',
       '',
       'WRI "   公差定义完成，下面是最终列表："',
       'TLI',
