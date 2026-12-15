@@ -5,8 +5,9 @@
 !
 ! 和 UNIFORMEXDEF / SENSEXDEF 同一套路：DRO FCT 是运行时命令，FCT 定义是预编译的，
 ! 不能写在同一个文件里顺序执行，所以这里先 DRO，再 IN 真正的定义文件。
-! @NOINFL(s, zm) 的用法说明见 NOINFL_DEF.SEQ 文件头。
+! @NOINFL(s, zm, soft) 和 @NOINFLZ(k, s, zm) 的用法说明见 NOINFL_DEF.SEQ。
 ! ============================================================================
 
 DRO FCT NOINFL
+DRO FCT NOINFLZ
 IN NOINFL_DEF

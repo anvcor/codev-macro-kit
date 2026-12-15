@@ -14,7 +14,8 @@ import { projectReadme, projectAgents, projectClaude } from './docs.js';
 
 export const KIT_VERSION = '0.1.0';
 export const SCHEMA = 1;
-export const SLOTS = ['decl', 'settings', 'pre', 'aut', 'control', 'post'];
+// head / tail：紧挨着包在 AUT … GO 外面的行（比如让 AUT 跑两段的循环头、循环尾）；没有模块用到时宏和以前逐字相同
+export const SLOTS = ['decl', 'settings', 'pre', 'head', 'aut', 'control', 'tail', 'post'];
 
 const clone = (v) => (v === undefined ? v : JSON.parse(JSON.stringify(v)));
 
@@ -217,8 +218,9 @@ export function build(config, libs = {}, opts = {}) {
   if (customDecl) L.push('! ---- [custom] 手写声明 ----', ...customDecl.lines.filter((l) => typeof l === 'string' && l.trim().startsWith('!')));
   L.push(...sec('2. 设置区 USER SETTINGS'), ...emitBlocks(blocks.settings));
   L.push(...sec('3. AUT 之前'), ...emitBlocks(blocks.pre));
-  L.push(...sec('4. AUT 优化'), 'AUT', '', ...emitBlocks(blocks.aut));
+  L.push(...sec('4. AUT 优化'), ...emitBlocks(blocks.head), 'AUT', '', ...emitBlocks(blocks.aut));
   L.push(...emitBlocks(blocks.control), 'GO');
+  if (blocks.tail.length) L.push('', ...emitBlocks(blocks.tail));
   if (blocks.post.length) L.push(...sec('5. GO 之后'), ...emitBlocks(blocks.post));
   while (L.length && !L[L.length - 1].trim()) L.pop();
   // 连续空行压成一行

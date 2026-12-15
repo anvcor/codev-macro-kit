@@ -9,13 +9,19 @@
 !     Y / X 两列对应 DSY / DSX、BTY / BTX、TRY / TRX、RLY / RLX。
 !     "colour" 一列是倍率色差的部分（X 向；只在打开色差项时不为 0），已经含在 RS、Y、X 里。
 !   厚度 = 轴向补偿器(调焦)补偿以后剩下的球差、彗差、像散和场曲的变化，只有一个数，写在 Y 列。
+! 统计量选了"切向横向像差"（^T3_STM = 1）时：RS 是切向横向像差的 RMS（乘了系数，纯离焦时和 RMS 波前相同），
+!   多一列 dMTF50 = 这一条让 50 lp/mm 切向 MTF 掉多少（二次项，= ^T3_KMT · 2500 · RS²；和 TOR 的 MTF 模式 A·T² 对应，不带元件补偿组）。
 ! 元件补偿器自己的偏心 / 倾斜条目不在表里(TOL_T3_SETUP 没有生成，见它打印的元件清单)。
+! 曲率类（DLF，TOL_T3_SETUP 的 ^TF_TFR 不为 0 时才有）：value 是光圈数折成的曲率变化 [1/mm]，RS 是轴向补偿器补偿以后剩下的部分，写在 Y 列。
+! 打开了元件补偿器的三阶投影（^T3_PJN > 0）时：偏心类的 RS、Y、X 是减掉补偿器能补掉的部分以后剩下的；coma、colour 两列仍是补偿之前的量。
 ! ============================================================================
 GBL NUM ^TF_NP ^TF_KIND(150) ^TF_SA(150) ^TF_SB(150) ^TF_VAL(150)
 GBL NUM ^TF_RS(150) ^TF_RSY(150) ^TF_RSX(150) ^TF_CLS(5) ^TF_RSS(5) ^TF_TOT
 GBL NUM ^TF_W(5) ^TF_MODE ^TF_XN ^TF_XK(2) ^TF_XS(2) ^TF_XE(2)
 GBL NUM ^T3_H2 ^T3_CF ^T3_FORM ^T3_CM(150)
 GBL NUM ^T3_CHO ^T3_CH(150) ^T3_SPM ^T3_NR
+GBL NUM ^T3_STM ^T3_KMT
+GBL NUM ^T3_PJN ^T3_PJY ^T3_PJX ^TF_W6 ^TF_CL6 ^TF_RS6
 LCL NUM ^k ^v ^m
 LCL STR ^kn
 
@@ -28,6 +34,18 @@ WRI Q"   2 tilt      BT   '2.3d'    '1.5d'     '1.4d'" ^TF_W(2) ^TF_CLS(2) ^TF_R
 WRI Q"   3 wedge     TR   '2.3d'    '1.5d'     '1.4d'" ^TF_W(3) ^TF_CLS(3) ^TF_RSS(3)
 WRI Q"   4 roll      RL   '2.3d'    '1.5d'     '1.4d'" ^TF_W(4) ^TF_CLS(4) ^TF_RSS(4)
 WRI Q"   5 thickness DLT  '2.3d'    '1.5d'     '1.4d'" ^TF_W(5) ^TF_CLS(5) ^TF_RSS(5)
+^m == 0
+FOR ^k 1 ^TF_NP
+   IF ^TF_KIND(^k) = 6
+      ^m == 1
+   END IF
+END FOR
+IF ^m = 1
+   WRI Q"   6 curvature DLF  '2.3d'    '1.5d'     '1.4d'" ^TF_W6 ^TF_CL6 ^TF_RS6
+END IF
+IF ^T3_PJN > 0
+   WRI Q"   element compensators projected out (third order): 'd' degrees of freedom, independent in Y 'd', in X 'd'. RS / Y / X of the decentre classes = what is left" ^T3_PJN ^T3_PJY ^T3_PJX
+END IF
 FOR ^m 1 ^TF_XN
    IF ^TF_XK(^m) = 1
       WRI Q"   axial compensator '1d': thickness of S'2d' (that entry is 0 and not counted)" ^m ^TF_XS(^m)
@@ -45,7 +63,13 @@ END IF
 IF ^T3_SPM > 0
    WRI Q"   the penalty is split into 'd' residuals (split mode 'd': 1 element / 2 entry / 3 aberration component); their squares add up to the return value squared" ^T3_NR ^T3_SPM
 END IF
-WRI "    #  type  Sa..Sb     value        RS       Y        X       coma     colour"
+IF ^T3_STM = 1
+   WRI "   statistic: tangential transverse aberration (not RMS wavefront). dMTF50 = loss of tangential MTF at 50 lp/mm from this entry"
+   WRI "   (quadratic term, Y and X directions together, no element compensators; compare with A in the TOR MTF-mode table)"
+   WRI "    #  type  Sa..Sb     value        RS       Y        X       coma     colour   dMTF50"
+ELS
+   WRI "    #  type  Sa..Sb     value        RS       Y        X       coma     colour"
+END IF
 FOR ^k 1 ^TF_NP
    ^kn == 'DS '
    IF ^TF_KIND(^k) = 2
@@ -60,6 +84,13 @@ FOR ^k 1 ^TF_NP
    IF ^TF_KIND(^k) = 5
       ^kn == 'DLT'
    END IF
-   WRI Q"  '3d'  '3c'  S'2d'..'2d'  '2.7d'  '1.4d'   '1.4d'   '1.4d'   '1.4d'   '1.4d'" ^k ^kn ^TF_SA(^k) ^TF_SB(^k) ^TF_VAL(^k) ^TF_RS(^k) ^TF_RSY(^k) ^TF_RSX(^k) ^T3_CM(^k) ^T3_CH(^k)
+   IF ^TF_KIND(^k) = 6
+      ^kn == 'DLF'
+   END IF
+   IF ^T3_STM = 1
+      WRI Q"  '3d'  '3c'  S'2d'..'2d'  '2.7d'  '1.4d'   '1.4d'   '1.4d'   '1.4d'   '1.4d'   '1.4d'" ^k ^kn ^TF_SA(^k) ^TF_SB(^k) ^TF_VAL(^k) ^TF_RS(^k) ^TF_RSY(^k) ^TF_RSX(^k) ^T3_CM(^k) ^T3_CH(^k) (^T3_KMT * 2500 * ^TF_RS(^k) * ^TF_RS(^k))
+   ELS
+      WRI Q"  '3d'  '3c'  S'2d'..'2d'  '2.7d'  '1.4d'   '1.4d'   '1.4d'   '1.4d'   '1.4d'" ^k ^kn ^TF_SA(^k) ^TF_SB(^k) ^TF_VAL(^k) ^TF_RS(^k) ^TF_RSY(^k) ^TF_RSX(^k) ^T3_CM(^k) ^T3_CH(^k)
+   END IF
 END FOR
 WRI " "

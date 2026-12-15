@@ -212,7 +212,7 @@ export const CASES = [
     preset: 'e11',
     project: { name: 'T25FWB' },
     modules: { tolt3: { on: true, p: { fw: 'equal' } } },
-    expect: [['^T3_FWM == 1', true], ['^T3_FWL(1)', false], ['@T3RUN', false], ['^T3_CHR', false], ['^T3_SPL', false]],
+    expect: [['^T3_FWM == 1', true], ['^T3_FWL(1)', false], ['@T3RUN', false], ['^T3_CHR', false], ['^T3_SPL', false], ['^T3_PUP == 1', true], ['椭圆光瞳', true], ['^T3_STA', false]],
   },
   {
     // 拆成多条约束 + 倍率色差：驱动约束在前，其余约束运行时生成
@@ -239,6 +239,113 @@ export const CASES = [
     project: { name: 'T25T3Q' },
     modules: { tolt3: { on: true, p: { split: 'entry', mode: 'std' } } },
     expect: [['@T3RUN', false], ['^T3_SPL', false], ['@TOLT3 == @TOL_T3(0)', true]],
+  },
+  {
+    // 圆光瞳（2026-12-15 之前的默认）：宏里不出现 ^T3_PUP，和旧宏相同
+    id: 'tolt3_pupil_round',
+    preset: 'e11',
+    project: { name: 'T25T3Q' },
+    modules: { tolt3: { on: true, p: { pupil: 'round' } } },
+    expect: [['^T3_PUP', false], ['，圆光瞳', true], ['^T3_STA', false]],
+  },
+  {
+    // 先强后弱：AUT … GO 包在一个两段的循环里；第 2 段之前重新给输入量、重跑 SETUP。默认（不开）时宏里没有这些
+    id: 'tolt3_two_stage',
+    preset: 'e11',
+    project: { name: 'T25T3W' },
+    modules: { tolt3: { on: true, p: { two: true, twoFac: 3, twoCyc: 25 } } },
+    expect: [
+      ['^t3_pf == 3', true], ['^t3_pc == 25', true], ['FOR ^t3_stg ^t3_s1 2', true], ['      IN TOL_T3_SETUP', true],
+      ['      ^T3_PUP == 1', true], ['      ^TF_FOCS == ', true], ['END FOR   ! 先强后弱', true], ['先强后弱分两段', true],
+    ],
+  },
+  {
+    // 倍数填 1 = 没有意义：按一段生成并给警告
+    id: 'tolt3_two_stage_off',
+    preset: 'e11',
+    project: { name: 'T25T3X' },
+    modules: { tolt3: { on: true, p: { two: true, twoFac: 1 } } },
+    expect: [['^t3_stg', false], ['^t3_pf', false], ['先强后弱', false]],
+  },
+  {
+    // 不反曲「每个环带一条」：约束在运行时生成（@NIRUN<k> 带着 @NOINFLZ 重算，@NI<k>_<j> 读数组），原来每面一条的 @NOINF_k 不出现
+    id: 'noinfl_zone',
+    preset: 'e11',
+    project: { name: 'T35NIZ' },
+    modules: { noinfl: { p: { form: 'zone' } } },
+    expect: [
+      ['^NI_FLT == 0.02', true], ['^ni_g == @NOINFLZ(^ni_k, ^ni_s, 1)', true], ['FOR ^ni_k 1 ^ni_na', true],
+      ['CONCAT("@NIRUN", NUM_TO_STR(^ni_k))', true], ['CONCAT(^ni_n, " > 0")', true], ['WTC ^NI_WT', true],
+      ['^NI_ZG(1640)', true], ['$ni_t', true], ['@NOINF_1 ==', false], ['每个环带一条约束', true],
+    ],
+  },
+  {
+    // 「每个环带一条」和 tolt3 的「先强后弱」一起用：运行时生成约束的循环在两段的 FOR 里面，硬 / 软、参考方向只在 AUT 之前定一次
+    id: 'noinfl_zone_two_stage',
+    preset: 'e11',
+    project: { name: 'T35NIW' },
+    modules: { noinfl: { p: { form: 'zone', nz: 12, flat: 0.01 } }, tolt3: { on: true, p: { two: true } } },
+    expect: [['^NI_NZ == 12', true], ['^NI_FLT == 0.01', true], ['FOR ^t3_stg ^t3_s1 2', true], ['FOR ^ni_k 1 ^ni_na', true], ['@NOINF_1 ==', false]],
+  },
+  {
+    // 默认写法没有变：每面一条，宏里没有新写法的任何量
+    id: 'noinfl_min_default',
+    preset: 'e11',
+    project: { name: 'T35NIM' },
+    expect: [['@NOINF_1 == @NOINFL(^AS_SURF(1), 1, 0)', true], ['@NOINFLZ', false], ['^NI_FLT', false], ['^NI_SG', false], ['每个环带一条约束', false]],
+  },
+  {
+    // 椭圆光瞳：只多一个输入量；圆光瞳（默认）时宏里不出现 ^T3_PUP
+    id: 'tolt3_pupil_stop',
+    preset: 'e11',
+    project: { name: 'T25T3U' },
+    modules: { tolt3: { on: true, p: { pupil: 'stop' } } },
+    expect: [['^T3_PUP == 1', true], ['   ^T3_PUP == 0', true], ['椭圆光瞳', true], ['^T3_CHR', false], ['^T3_STA', false]],
+  },
+  {
+    // 元件补偿器的三阶投影：多一个输入量 ^T3_PRJ（两段循环里也要重新给）；默认（不开）时宏里不出现
+    id: 'tolt3_proj',
+    preset: 'e11',
+    project: { name: 'T25T3P' },
+    modules: {
+      tolt3: { on: true, p: { proj: true, skipComp: false, two: true } },
+      tolerance: { p: { cmp: 'CMP DLT S13\nCMP DSX S6..7\nCMP DSY S6..7\nCMP BTX S6..7\nCMP BTY S6..7\nCMP BTY S16..17' } },
+    },
+    expect: [
+      ['^T3_PRJ == 1', true], ['      ^T3_PRJ == 1', true], ['   ^T3_PRJ == 0', true], ['^TF_NEC == 2', true],
+      ['^TF_EA(1) == 6', true], ['^TF_ED(1) == 1', true], ['^TF_ET(1) == 1', true], ['^TF_EA(2) == 16', true], ['^TF_ED(2) == 0', true], ['^TF_ET(2) == 1', true],
+      ['减掉元件补偿器能补的部分', true], ['^TF_TFR', false], ['^TF_W6', false],
+    ],
+  },
+  {
+    // 曲率类：光圈数取自公差宏的 DLF；轴向补偿器即使不算厚度也要读
+    id: 'tolt3_curvature',
+    preset: 'e11',
+    project: { name: 'T25T3C' },
+    modules: {
+      tolt3: { on: true, p: { crv: true, wCRV: 2, thk: false } },
+      tolerance: { p: { fringe: 4, cmp: 'CMP DLT S13' } },
+    },
+    expect: [
+      ['^TF_TFR == 4', true], ['^TF_W6 == 2', true], ['   ^TF_TFR == 0', true], ['^TF_FOCS == 13', true],
+      ['偏心 / 倾斜 / 曲率', true], ['^T3_PRJ', false], ['^TF_W(5) == 0', true],
+    ],
+  },
+  {
+    // 两个新选项默认都关：宏里没有它们的输入量
+    id: 'tolt3_proj_crv_off',
+    preset: 'e11',
+    project: { name: 'T25T3D' },
+    modules: { tolt3: { on: true }, tolerance: { p: { cmp: 'CMP DLT S13\nCMP DSX S6..7\nCMP DSY S6..7' } } },
+    expect: [['^T3_PRJ', false], ['^TF_TFR', false], ['^TF_W6', false], ['^TF_NEC == 1', true]],
+  },
+  {
+    // 切向横向像差：自动带上椭圆光瞳
+    id: 'tolt3_stat_tan',
+    preset: 'e11',
+    project: { name: 'T25T3V' },
+    modules: { tolt3: { on: true, p: { stat: 'tan' } } },
+    expect: [['^T3_STA == 1', true], ['^T3_PUP == 1', true], ['   ^T3_STA == 0', true], ['切向横向像差', true]],
   },
   {
     id: 'tor_mtf',

@@ -39,13 +39,26 @@
 !                                        2 = 用 ^T3_FWL(f) 里逐个视场给的数（最多 25 个视场，没给的按 0）。
 !                                        镜头的 WTF 通常边缘小，再乘上渐晕折算，边缘视场几乎不进惩罚；
 !                                        想压边缘视场的敏感度（TOR 里边缘视场的累计概率曲线太斜）就用 1 或 2。
+!     ^T3_PUP                            光瞳模型（读走以后清零，结果记在 ^T3_PUM）：
+!                                        0 = 圆光瞳，半径 σ = 1 - (VUY + VLY)/2（2026-12-14 之前的算法；不设这个变量时就是它）
+!                                        1 = 光阑坐标下的椭圆光瞳（见下面"视场平均"的说明；和 TOR 对得更准，超广角必须用这个；生成器 2026-12-15 起默认写 1）
+!     ^T3_STA                            统计量（读走以后清零，结果记在 ^T3_STM）：
+!                                        0 = 波前的方差（RMS 波前，和 TOR 的 RMS 模式对应，默认）
+!                                        1 = 切向横向像差的方差（波前对光瞳 y 坐标的斜率；和 TOR 的 MTF 模式切向对应）。自动用椭圆光瞳
 !     ^T3_CHR                            1 = 加上偏心 / 倾斜带来的倍率色差（近轴，逐波长；读走以后清零，结果记在 ^T3_CHO）
 !     ^T3_SPL                            拆成多条残差：0 = 不拆；1 = 按元件；2 = 按条目；3 = 按像差分量（只在求和方式下有效；
 !                                        读走以后清零，结果记在 ^T3_SPM，条数在 ^T3_NR，见 TOL_T3_DEF 的文件头）
+!     ^T3_PRJ                            1 = 偏心类条目按三阶减掉元件补偿器能补掉的部分（读走以后清零，自由度表记在 ^T3_PJN ^T3_PJK ^T3_PJA ^T3_PJB）。
+!                                        用到 ^TF_NEC ^TF_EA ^TF_EB ^TF_ED ^TF_ET：每个元件补偿器的偏心、倾斜各算一个自由度（最多 8 个），
+!                                        面范围不必正好是一个元件。和按像差分量拆分（^T3_SPL = 3）不能同用，那时改成按条目拆。
+!     ^TF_TFR                            曲率类：每个折射面的光圈数（和 CODE V 的 DLF 同一个定义，条纹波长 546.1 nm），0 = 不生成（读走以后清零）
+!     ^TF_W6                             曲率类的降敏强度（相当于 ^TF_W 的第 6 个；数组的大小不能改，所以单独一个变量）
 !     ^ZM_LIST ^ZM_N                     参与的变焦组态
 !
 ! 本文件算出：
-!     条目表 ^TF_NP ^TF_KIND ^TF_SA ^TF_SB ^TF_VAL（类型 1 偏心 2 倾斜 3 楔角 4 滚动 5 厚度）
+!     条目表 ^TF_NP ^TF_KIND ^TF_SA ^TF_SB ^TF_VAL（类型 1 偏心 2 倾斜 3 楔角 4 滚动 5 厚度 6 曲率）
+!       曲率（6）的量是曲率变化 Δc [1/mm] = N λ (1 + √(1 - c²y²)) / (2 y²)：N 个光圈沿面法线量、取在通光半口径 y = (MAP Sk) 的边缘
+!       （Tolerancing Reference Manual 的 DLF → DLR 换算式）。y 和 c 取本文件运行时的值，之后固定。折射率不变的面（哑面、光阑）不生成。
 !     元件表 ^T3_NG ^T3_GA(g) ^T3_GB(g)（第 g 个元件的首、末面）
 !     ^T3_ASP(j)  面 j 的类型：0 球面  1 只有二次曲面系数  2 非球面
 !     视场平均（w_f = WTF，H_f = 归一化视场，σ_f = 1 - (VUY + VLY)/2 是子午方向的光瞳宽度；
@@ -53,6 +66,28 @@
 !       ^T3_H2 = <H² σ⁴>   ^T3_CF = <σ⁶>                        偏心四类用
 !       ^T3_K9 = <σ⁸>   ^T3_K7 = <H² σ⁶>   ^T3_K5 = <H⁴ σ⁴>     厚度用
 !       ^T3_M11 ^T3_M12 ^T3_M22   厚度类扣掉公共离焦以后，(r1, β) 的二次型系数
+!     光瞳模型 1（^T3_PUP = 1，2026-12-14）：每个视场的光束在光阑面上占的那一块当成一个椭圆，
+!       半宽 sx（弧矢）、sy（子午）、中心 y0，都以光阑半径为 1：
+!         R  = 各视场 R2、R3 两条参考光线在光阑面上高度的最大值（= 光阑半径）
+!         sy = (Y_R2 - Y_R3) / 2R    y0 = (Y_R2 + Y_R3) / 2R    sx = (X_R4 - X_R5) / 2R
+!       三阶波前在这个椭圆上扣掉平移和倾斜（厚度类再扣掉各视场共用的离焦）以后的方差，是三阶系数的二次型；
+!       二次型的矩阵在这里用数值积分算好（单位圆上 3 个环带 × 12 个方位，对 8 次以内的多项式是精确的）：
+!         ^T3_QY(6) ^T3_QX(3)   偏心四类 Y 向 / X 向：(S2*, S3~, S4~) 的二次型，顺序 11 22 33 12 13 23（交叉项已乘 2）；X 向 11 22 12
+!         ^T3_QT(6)             两个方向的和；^T3_QL(6) 是它的 Cholesky 分解（拆成像差分量时用）
+!         ^T3_AE(10)            厚度类：(r1..r4) 的二次型，顺序 11 22 33 44 12 13 14 23 24 34；^T3_AL(10) 是它的 Cholesky 分解
+!         ^T3_S2 ^T3_SX         色差项的 Y 向 / X 向系数 = <sy²> / <sx²>
+!         ^T3_PX ^T3_PY ^T3_P0  各视场的 sx sy y0（打印和核对用，最多 25 个视场）
+!       为什么这样改：圆光瞳把渐晕当成"整个光瞳等比例缩小"，实际只有子午方向变窄。X 向偏心的彗差几乎不随渐晕变小
+!       （圆光瞳按 σ⁶ 缩），所以渐晕大的镜头 X 向只有 TOR 的 0.5~0.6 倍；VUY / VLY 为负（超广角，入瞳比近轴的大）时 σ > 1，
+!       整只镜头被放大 2~5 倍。光阑坐标下这两个问题都没有：三阶系数本来就是按"边缘光线打在光阑边上"归一的。
+!     统计量 1（^T3_STA = 1，2026-12-14）：低频 MTF 掉多少由横向像差（波前的斜率）决定，不是由波前方差决定：
+!         MTF_切向(f) ≈ 1 - 2π² f² · Var(εy)      εy = 2F · ∂W/∂y      （f 空间频率，F 光圈数，y 是以光阑半径为 1 的光瞳坐标）
+!       所以把上面二次型里的基函数换成它们对 y 的导数、只扣掉平均值（像点整体平移不影响 MTF），其余完全不变，@TOL_T3 里的代数一行不用改。
+!       数值乘了 1/12，使纯离焦在两种统计量下相同；这时 RS 换成切向 MTF 的变化是  ΔMTF ≈ -^T3_KMT · f² · RS²（f 用 lp/mm，^T3_KMT = 24π²λ²(2F)²）。
+!       和 TOR 的 MTF 模式（50 lp/mm 切向，A·T² 的 A）逐条比：三只 F1.8 定焦各 45~58 条（偏心、倾斜、厚度放在一起）相关 0.98~0.99、
+!       数值比 0.95~1.12；RMS 波前的统计量是 0.93~0.95（Y 向偏心对切向 MTF 的影响比 X 向大，RMS 波前分不出来）。
+!       色差项在这个统计量下：Y 向系数 1/3（像移本身），X 向 0（X 向的像移不影响切向 MTF）。
+!       45 只镜头（两批）逐条和 TOR 比：合并相关 0.62~0.76 → 0.94~0.97，X 向比值 0.60~0.66 → 0.71~0.88，各镜头的比值从 0.55~4.9 收到 0.6~0.97。
 ! ============================================================================
 GBL NUM ^TF_NP ^TF_KIND(150) ^TF_SA(150) ^TF_SB(150) ^TF_VAL(150)
 GBL NUM ^TF_RS(150) ^TF_RSY(150) ^TF_RSX(150) ^TF_CLS(5) ^TF_RSS(5) ^TF_TOT
@@ -68,9 +103,17 @@ GBL NUM ^T3_NG ^T3_GA(40) ^T3_GB(40)
 GBL NUM ^T3_FWM ^T3_FWL(25)
 GBL NUM ^T3_CHR ^T3_SPL ^T3_CHO ^T3_NW ^T3_WS(8) ^T3_WQ(8) ^T3_LAM2 ^T3_S2
 GBL NUM ^T3_SPM ^T3_NR ^T3_GRP(150)
+GBL NUM ^T3_STA ^T3_STM ^T3_KMT
+GBL NUM ^T3_PUP ^T3_PUM ^T3_QT(6) ^T3_QY(6) ^T3_QX(3) ^T3_QL(6) ^T3_AE(10) ^T3_AL(10) ^T3_SX
+GBL NUM ^T3_PX(25) ^T3_PY(25) ^T3_P0(25)
+GBL NUM ^T3_PRJ ^T3_PJN ^T3_PJK(8) ^T3_PJA(8) ^T3_PJB(8) ^T3_PJY ^T3_PJX
+GBL NUM ^TF_TFR ^TF_W6 ^TF_CL6 ^TF_RS6
 LCL NUM ^gf(40) ^ge(40) ^i ^j ^k ^g ^is ^ie ^ns ^nl ^np ^s1 ^s2 ^flat ^val ^z ^m ^ka ^kb ^kk ^skd ^skt
 LCL NUM ^f ^nf ^w ^sw ^hf ^sg ^ymx ^yv ^inf ^qa ^qb ^qq ^saa ^sab ^sbb ^saq ^sbq ^sqq
-LCL NUM ^p ^wl ^sl ^swt ^gid ^ndt ^nt5
+LCL NUM ^p ^wl ^sl ^swt ^gid ^ndt ^nt5 ^ncv ^nov
+LCL NUM ^ust ^urr ^usx ^usy ^uy0 ^usw ^ueq ^uq ^ui ^uj ^ux ^uy ^ur2 ^ut ^uu ^uang ^uhf ^uw ^uk ^un
+LCL NUM ^uqa(36) ^uqb(36) ^uqw(36) ^ugv(10) ^ugm(10,10) ^ug1(10) ^ugb(10) ^uga(10) ^ugs(10,10)
+LCL NUM ^ua(4,4) ^ul(4,4) ^usta ^ufs ^ufv
 LCL STR ^ty
 
 ^ns == (NUM S)
@@ -222,11 +265,78 @@ FOR ^i ^s1 ^s2
       ^TF_VAL(^np) == ^val
    END IF
 END FOR
+! 曲率类（KIND 6）：每个折射面 1 条
+^ncv == 0
+^nov == 0
+IF ^TF_TFR <> 0
+   FOR ^i ^s1 ^s2
+      ^k == ^i - 1
+      ^val == 0
+      IF ABSF((IND S^i Z^z) - (IND S^k Z^z)) > 1.0E-6
+         ^ut == (MAP S^i Z^z)
+         IF ^ut > 0
+            ^uu == (CUY S^i Z^z) * ^ut
+            ^uu == 1 - ^uu * ^uu
+            IF ^uu < 0
+               ^uu == 0
+            END IF
+            ^val == ABSF(^TF_TFR) * 546.1E-6 * (1 + SQRTF(^uu)) / (2 * ^ut * ^ut)
+         END IF
+      END IF
+      IF ^val <> 0
+         IF ^np < 150
+            ^np == ^np + 1
+            ^ncv == ^ncv + 1
+            ^TF_KIND(^np) == 6
+            ^TF_SA(^np) == ^i
+            ^TF_SB(^np) == ^i
+            ^TF_VAL(^np) == ^val
+         ELS
+            ^nov == ^nov + 1
+         END IF
+      END IF
+   END FOR
+   IF ^nov > 0
+      WRI Q"TOL_T3 WARNING: the entry table is full (150) - 'd' curvature entries are left out." ^nov
+   END IF
+END IF
 IF ^np > 150
    WRI Q"TOL_T3 WARNING: '3d' entries, only the first 150 are used." ^np
    ^np == 150
 END IF
 ^TF_NP == ^np
+
+! ---------------------------------------------------------------- 元件补偿器的三阶投影（^T3_PRJ = 1）：自由度表
+! 每个元件补偿器的偏心、倾斜各一个自由度；^T3_PJK = 1 偏心（单位横移）  2 倾斜（绕 S(PJA) 的顶点）
+^T3_PJN == 0
+^T3_PJY == 0
+^T3_PJX == 0
+IF ^T3_PRJ = 1
+   IF ^TF_NEC > 4
+      ^TF_NEC == 4
+   END IF
+   FOR ^m 1 ^TF_NEC
+      IF (^TF_EA(^m) >= 1) AND (^TF_EB(^m) >= ^TF_EA(^m)) AND (^TF_EB(^m) <= ^s2)
+         IF ^TF_ED(^m) <> 0
+            ^T3_PJN == ^T3_PJN + 1
+            ^T3_PJK(^T3_PJN) == 1
+            ^T3_PJA(^T3_PJN) == ^TF_EA(^m)
+            ^T3_PJB(^T3_PJN) == ^TF_EB(^m)
+         END IF
+         IF ^TF_ET(^m) <> 0
+            ^T3_PJN == ^T3_PJN + 1
+            ^T3_PJK(^T3_PJN) == 2
+            ^T3_PJA(^T3_PJN) == ^TF_EA(^m)
+            ^T3_PJB(^T3_PJN) == ^TF_EB(^m)
+         END IF
+      ELS
+         WRI Q"TOL_T3 note: element compensator S'd'..'d' does not fit the range - not used for the projection." ^TF_EA(^m) ^TF_EB(^m)
+      END IF
+   END FOR
+   IF ^T3_PJN = 0
+      WRI "TOL_T3 note: compensator projection asked for, but there is no usable element compensator - nothing is projected."
+   END IF
+END IF
 
 ! ---------------------------------------------------------------- 轴向补偿器（最多两个；读走后清零）
 ! 每个补偿器 = 两个"厚度空间"之差：^TF_XA 那个厚度加、^TF_XB 那个厚度减同一个量。
@@ -394,6 +504,392 @@ ELS
    ^T3_M22 == 0.08
 END IF
 
+! ---------------------------------------------------------------- 光瞳模型 1：光阑坐标下的椭圆光瞳
+^T3_PUM == 0
+^T3_SX == 1
+IF ^T3_PUP = 1
+   ^T3_PUM == 1
+END IF
+^usta == 0
+IF ^T3_STA = 1
+   ^usta == 1
+   ^T3_PUM == 1
+END IF
+^T3_STM == ^usta
+^T3_KMT == 0
+IF ^T3_PUM = 1
+   ! 光阑半径 = 各视场 R2、R3 在光阑面上高度的最大值；符号跟近轴边缘光线（光阑和入瞳倒像时为负）
+   ^ust == (STO Z^z)
+   ^urr == 0
+   IF (^ust >= 1) AND (^ust <= ^nl)
+      FOR ^f 1 ^nf
+         ^ut == ABSF((Y R2 S^ust F^f Z^z))
+         IF ^ut > ^urr
+            ^urr == ^ut
+         END IF
+         ^ut == ABSF((Y R3 S^ust F^f Z^z))
+         IF ^ut > ^urr
+            ^urr == ^ut
+         END IF
+      END FOR
+      IF (HMY S^ust Z^z) < 0
+         ^urr == -^urr
+      END IF
+   END IF
+   IF ABSF(^urr) < 1.0E-9
+      WRI "TOL_T3: reference rays at the stop are not usable - pupil taken from the vignetting factors (clipped to 1)."
+   END IF
+   ! 单位圆上的积分点：s = r² 用 3 点高斯，方位 12 等分
+   ^uq == 0
+   FOR ^ui 1 3
+      ^ut == 0.5
+      ^uu == 8 / 18
+      IF ^ui = 1
+         ^ut == 0.5 - 0.5 * SQRTF(0.6)
+         ^uu == 5 / 18
+      END IF
+      IF ^ui = 3
+         ^ut == 0.5 + 0.5 * SQRTF(0.6)
+         ^uu == 5 / 18
+      END IF
+      FOR ^uj 1 12
+         ^uq == ^uq + 1
+         ^uang == 6.283185307179586 * (^uj - 0.5) / 12
+         ^uqa(^uq) == SQRTF(^ut) * COSF(^uang)
+         ^uqb(^uq) == SQRTF(^ut) * SINF(^uang)
+         ^uqw(^uq) == ^uu / 12
+      END FOR
+   END FOR
+   ! 视场权重全是 0 时按各视场相同
+   ^usw == 0
+   FOR ^f 1 ^nf
+      ^uw == (WTF F^f)
+      IF ^T3_FWM = 1
+         ^uw == 1
+      END IF
+      IF ^T3_FWM = 2
+         ^uw == 0
+         IF ^f <= 25
+            ^uw == ^T3_FWL(^f)
+         END IF
+      END IF
+      ^usw == ^usw + ^uw
+   END FOR
+   ^ueq == 0
+   IF ^usw <= 0
+      ^ueq == 1
+   END IF
+   ! 最大视场带符号的值：近轴主光线是按它定的，符号相反的视场 y0 要反号
+   ^ufs == 0
+   FOR ^f 1 ^nf
+      IF ^inf = 1
+         ^ufv == (YAN F^f Z^z)
+      ELS
+         ^ufv == (YRI F^f Z^z)
+      END IF
+      IF ABSF(^ufv) > ABSF(^ufs)
+         ^ufs == ^ufv
+      END IF
+   END FOR
+   ^usw == 0
+   ^T3_S2 == 0
+   ^T3_SX == 0
+   FOR ^ui 1 10
+      FOR ^uj 1 10
+         ^ugs(^ui,^uj) == 0
+      END FOR
+   END FOR
+   FOR ^f 1 ^nf
+      IF ^inf = 1
+         ^yv == ABSF(TANF((YAN F^f Z^z) * 3.14159265358979 / 180))
+      ELS
+         ^yv == ABSF((YRI F^f Z^z))
+      END IF
+      ^uhf == 0
+      IF ^ymx > 0
+         ^uhf == ^yv / ^ymx
+      END IF
+      ^uw == (WTF F^f)
+      IF ^T3_FWM = 1
+         ^uw == 1
+      END IF
+      IF ^T3_FWM = 2
+         ^uw == 0
+         IF ^f <= 25
+            ^uw == ^T3_FWL(^f)
+         END IF
+      END IF
+      IF ^ueq = 1
+         ^uw == 1
+      END IF
+      ! 这个视场的光瞳：半宽 sx、sy，中心 y0
+      ^usx == 0
+      ^usy == 0
+      ^uy0 == 0
+      IF ABSF(^urr) >= 1.0E-9
+         ^usx == ((X R4 S^ust F^f Z^z) - (X R5 S^ust F^f Z^z)) / (2 * ^urr)
+         ^usy == ((Y R2 S^ust F^f Z^z) - (Y R3 S^ust F^f Z^z)) / (2 * ^urr)
+         ^uy0 == ((Y R2 S^ust F^f Z^z) + (Y R3 S^ust F^f Z^z)) / (2 * ^urr)
+      END IF
+      IF ^inf = 1
+         ^ufv == (YAN F^f Z^z)
+      ELS
+         ^ufv == (YRI F^f Z^z)
+      END IF
+      IF ^ufv * ^ufs < 0
+         ^uy0 == -^uy0
+      END IF
+      IF (^usx <= 1.0E-6) OR (^usy <= 1.0E-6)
+         ! 退路：渐晕系数，截到 1 以内，不偏心
+         ^usx == 1 - ((VUX F^f Z^z) + (VLX F^f Z^z)) / 2
+         ^usy == 1 - ((VUY F^f Z^z) + (VLY F^f Z^z)) / 2
+         ^uy0 == 0
+         IF ^usx > 1
+            ^usx == 1
+         END IF
+         IF ^usy > 1
+            ^usy == 1
+         END IF
+         IF ^usx < 0.01
+            ^usx == 0.01
+         END IF
+         IF ^usy < 0.01
+            ^usy == 0.01
+         END IF
+      END IF
+      IF ^f <= 25
+         ^T3_PX(^f) == ^usx
+         ^T3_PY(^f) == ^usy
+         ^T3_P0(^f) == ^uy0
+      END IF
+      IF ^uw > 0
+         ^usw == ^usw + ^uw
+         ^T3_S2 == ^T3_S2 + ^uw * ^usy * ^usy
+         ^T3_SX == ^T3_SX + ^uw * ^usx * ^usx
+         FOR ^ui 1 10
+            ^ug1(^ui) == 0
+            ^ugb(^ui) == 0
+            ^uga(^ui) == 0
+            FOR ^uj 1 ^ui
+               ^ugm(^ui,^uj) == 0
+            END FOR
+         END FOR
+         ! 基函数：1..3 = Y 向偏心类 (S2*, S3~, S4~)；4..5 = X 向 (S2*, S3~)；6..9 = 厚度类 (r1..r4)；10 = 离焦
+         FOR ^uq 1 36
+            ^ux == ^usx * ^uqa(^uq)
+            ^uy == ^uy0 + ^usy * ^uqb(^uq)
+            ^ur2 == ^ux * ^ux + ^uy * ^uy
+            ^ugv(1) == 0.5 * ^ur2 * ^uy
+            ^ugv(2) == ^uhf * (^uy * ^uy + 0.5 * ^ur2)
+            ^ugv(3) == 0.5 * ^uhf * ^ur2
+            ^ugv(4) == 0.5 * ^ur2 * ^ux
+            ^ugv(5) == ^uhf * ^ux * ^uy
+            ^ugv(6) == ^ur2 * ^ur2
+            ^ugv(7) == ^uhf * ^ur2 * ^uy
+            ^ugv(8) == ^uhf * ^uhf * ^uy * ^uy
+            ^ugv(9) == ^uhf * ^uhf * ^ur2
+            ^ugv(10) == ^ur2
+            IF ^usta = 1
+               ! 切向横向像差：上面各基函数对 y 的导数
+               ^ugv(1) == 0.5 * (^ux * ^ux + 3 * ^uy * ^uy)
+               ^ugv(2) == 3 * ^uhf * ^uy
+               ^ugv(3) == ^uhf * ^uy
+               ^ugv(4) == ^ux * ^uy
+               ^ugv(5) == ^uhf * ^ux
+               ^ugv(6) == 4 * ^ur2 * ^uy
+               ^ugv(7) == ^uhf * (^ur2 + 2 * ^uy * ^uy)
+               ^ugv(8) == 2 * ^uhf * ^uhf * ^uy
+               ^ugv(9) == 2 * ^uhf * ^uhf * ^uy
+               ^ugv(10) == 2 * ^uy
+            END IF
+            FOR ^ui 1 10
+               ^ut == ^uqw(^uq) * ^ugv(^ui)
+               ^ug1(^ui) == ^ug1(^ui) + ^ut
+               ^ugb(^ui) == ^ugb(^ui) + ^ut * ^uqb(^uq)
+               ^uga(^ui) == ^uga(^ui) + ^ut * ^uqa(^uq)
+               FOR ^uj 1 ^ui
+                  ^ugm(^ui,^uj) == ^ugm(^ui,^uj) + ^ut * ^ugv(^uj)
+               END FOR
+            END FOR
+         END FOR
+         ! 扣掉平移和倾斜（单位圆上 <a²> = <b²> = 1/4）：Y 向和厚度类扣 1、b，X 向扣 a
+         FOR ^ui 1 10
+            FOR ^uj 1 ^ui
+               IF (^ui = 4) OR (^ui = 5)
+                  ^ut == ^ugm(^ui,^uj) - 4 * ^uga(^ui) * ^uga(^uj)
+               ELS
+                  ^ut == ^ugm(^ui,^uj) - ^ug1(^ui) * ^ug1(^uj) - 4 * ^ugb(^ui) * ^ugb(^uj)
+               END IF
+               IF ^usta = 1
+                  ! 横向像差：只扣平均值（像点平移）；1/12 让纯离焦和波前方差时相同
+                  ^ut == (^ugm(^ui,^uj) - ^ug1(^ui) * ^ug1(^uj)) / 12
+               END IF
+               ^ugs(^ui,^uj) == ^ugs(^ui,^uj) + ^uw * ^ut
+            END FOR
+         END FOR
+      END IF
+   END FOR
+   IF ^usw > 0
+      ^T3_S2 == ^T3_S2 / ^usw
+      ^T3_SX == ^T3_SX / ^usw
+      IF ^usta = 1
+         ! 色差项是随波长变的像移：单位倾斜的斜率是 1（波前方差是 s²/4），X 向的像移不影响切向
+         ^T3_S2 == 4 / 12
+         ^T3_SX == 0
+      END IF
+      FOR ^ui 1 10
+         FOR ^uj 1 ^ui
+            ^ugs(^ui,^uj) == ^ugs(^ui,^uj) / ^usw
+         END FOR
+      END FOR
+   END IF
+   ! 偏心四类的二次型
+   ^T3_QY(1) == ^ugs(1,1)
+   ^T3_QY(2) == ^ugs(2,2)
+   ^T3_QY(3) == ^ugs(3,3)
+   ^T3_QY(4) == 2 * ^ugs(2,1)
+   ^T3_QY(5) == 2 * ^ugs(3,1)
+   ^T3_QY(6) == 2 * ^ugs(3,2)
+   ^T3_QX(1) == ^ugs(4,4)
+   ^T3_QX(2) == ^ugs(5,5)
+   ^T3_QX(3) == 2 * ^ugs(5,4)
+   ^T3_QT(1) == ^T3_QY(1) + ^T3_QX(1)
+   ^T3_QT(2) == ^T3_QY(2) + ^T3_QX(2)
+   ^T3_QT(3) == ^T3_QY(3)
+   ^T3_QT(4) == ^T3_QY(4) + ^T3_QX(3)
+   ^T3_QT(5) == ^T3_QY(5)
+   ^T3_QT(6) == ^T3_QY(6)
+   ! 它的 Cholesky 分解 T = L Lᵀ（主元太小的那一列置 0），^T3_QL = l11 l21 l22 l31 l32 l33
+   FOR ^ui 1 4
+      FOR ^uj 1 4
+         ^ua(^ui,^uj) == 0
+         ^ul(^ui,^uj) == 0
+      END FOR
+   END FOR
+   ^ua(1,1) == ^T3_QT(1)
+   ^ua(2,1) == ^T3_QT(4) / 2
+   ^ua(2,2) == ^T3_QT(2)
+   ^ua(3,1) == ^T3_QT(5) / 2
+   ^ua(3,2) == ^T3_QT(6) / 2
+   ^ua(3,3) == ^T3_QT(3)
+   ^uu == ^ua(1,1) + ^ua(2,2) + ^ua(3,3)
+   FOR ^uj 1 3
+      ^ut == ^ua(^uj,^uj)
+      ^uk == ^uj - 1
+      IF ^uk >= 1
+         FOR ^uq 1 ^uk
+            ^ut == ^ut - ^ul(^uj,^uq) * ^ul(^uj,^uq)
+         END FOR
+      END IF
+      IF ^ut > 1.0E-12 * ^uu
+         ^ul(^uj,^uj) == SQRTF(^ut)
+         ^un == ^uj + 1
+         IF ^un <= 3
+            FOR ^ui ^un 3
+               ^ut == ^ua(^ui,^uj)
+               IF ^uk >= 1
+                  FOR ^uq 1 ^uk
+                     ^ut == ^ut - ^ul(^ui,^uq) * ^ul(^uj,^uq)
+                  END FOR
+               END IF
+               ^ul(^ui,^uj) == ^ut / ^ul(^uj,^uj)
+            END FOR
+         END IF
+      END IF
+   END FOR
+   ^T3_QL(1) == ^ul(1,1)
+   ^T3_QL(2) == ^ul(2,1)
+   ^T3_QL(3) == ^ul(2,2)
+   ^T3_QL(4) == ^ul(3,1)
+   ^T3_QL(5) == ^ul(3,2)
+   ^T3_QL(6) == ^ul(3,3)
+   ! 厚度类：扣掉各视场共用的离焦（基函数 10）以后 (r1..r4) 的二次型
+   FOR ^ui 1 4
+      FOR ^uj 1 4
+         ^ua(^ui,^uj) == 0
+         ^ul(^ui,^uj) == 0
+      END FOR
+   END FOR
+   FOR ^ui 1 4
+      ^uk == ^ui + 5
+      FOR ^uj 1 ^ui
+         ^un == ^uj + 5
+         ^ut == ^ugs(^uk,^un)
+         IF ^ugs(10,10) > 0
+            ^ut == ^ut - ^ugs(10,^uk) * ^ugs(10,^un) / ^ugs(10,10)
+         END IF
+         ^ua(^ui,^uj) == ^ut
+      END FOR
+   END FOR
+   ^T3_AE(1) == ^ua(1,1)
+   ^T3_AE(2) == ^ua(2,2)
+   ^T3_AE(3) == ^ua(3,3)
+   ^T3_AE(4) == ^ua(4,4)
+   ^T3_AE(5) == ^ua(2,1)
+   ^T3_AE(6) == ^ua(3,1)
+   ^T3_AE(7) == ^ua(4,1)
+   ^T3_AE(8) == ^ua(3,2)
+   ^T3_AE(9) == ^ua(4,2)
+   ^T3_AE(10) == ^ua(4,3)
+   ^uu == ^ua(1,1) + ^ua(2,2) + ^ua(3,3) + ^ua(4,4)
+   FOR ^uj 1 4
+      ^ut == ^ua(^uj,^uj)
+      ^uk == ^uj - 1
+      IF ^uk >= 1
+         FOR ^uq 1 ^uk
+            ^ut == ^ut - ^ul(^uj,^uq) * ^ul(^uj,^uq)
+         END FOR
+      END IF
+      IF ^ut > 1.0E-12 * ^uu
+         ^ul(^uj,^uj) == SQRTF(^ut)
+         ^un == ^uj + 1
+         IF ^un <= 4
+            FOR ^ui ^un 4
+               ^ut == ^ua(^ui,^uj)
+               IF ^uk >= 1
+                  FOR ^uq 1 ^uk
+                     ^ut == ^ut - ^ul(^ui,^uq) * ^ul(^uj,^uq)
+                  END FOR
+               END IF
+               ^ul(^ui,^uj) == ^ut / ^ul(^uj,^uj)
+            END FOR
+         END IF
+      END IF
+   END FOR
+   ^T3_AL(1) == ^ul(1,1)
+   ^T3_AL(2) == ^ul(2,1)
+   ^T3_AL(3) == ^ul(2,2)
+   ^T3_AL(4) == ^ul(3,1)
+   ^T3_AL(5) == ^ul(3,2)
+   ^T3_AL(6) == ^ul(3,3)
+   ^T3_AL(7) == ^ul(4,1)
+   ^T3_AL(8) == ^ul(4,2)
+   ^T3_AL(9) == ^ul(4,3)
+   ^T3_AL(10) == ^ul(4,4)
+ELS
+   ! 圆光瞳：σ > 1（VUY / VLY 为负）时结果偏大，提示一下
+   FOR ^f 1 ^nf
+      IF (1 - ((VUY F^f Z^z) + (VLY F^f Z^z)) / 2) > 1.02
+         ^T3_PUM == -1
+      END IF
+   END FOR
+   IF ^T3_PUM = -1
+      WRI "TOL_T3 WARNING: negative vignetting factors (pupil width > 1) - the round-pupil model overestimates this lens;"
+      WRI "                use the stop-coordinate pupil (^T3_PUP == 1)."
+      ^T3_PUM == 0
+   END IF
+END IF
+
+! 统计量 1 时 RS 换成切向 MTF：ΔMTF ≈ -^T3_KMT · f² · RS²（f 用 lp/mm）；像方近轴边缘光线的斜率 = 1 / (2F)
+IF ^usta = 1
+   ^ut == ABSF((UMY S^nl Z^z))
+   ^uk == (REF)
+   ^uu == (WL W^uk) * 1.0E-6
+   IF ^ut > 1.0E-9
+      ^T3_KMT == 24 * 9.86960440109 * ^uu * ^uu / (^ut * ^ut)
+   END IF
+END IF
+
 ! ---------------------------------------------------------------- 色差项的波长权重（TOR 的多色约定，和 TOL_DT_SETUP 相同）
 !   ^T3_LAM2 = Σ(WTW/λ⁴) / Σ(WTW/λ²)；^T3_WS(w) = 归一化的 WTW/λ⁴，^T3_WQ = 它的平方根；最多 8 个波长
 ^T3_CHO == 0
@@ -434,11 +930,15 @@ IF (^T3_SPL >= 1) AND (^T3_SPL <= 3)
       WRI "TOL_T3: splitting into several residuals only works with the sum statistic - not split."
    END IF
 END IF
+IF (^T3_SPM = 3) AND (^T3_PJN > 0)
+   WRI "TOL_T3: splitting by aberration component does not go with the compensator projection - split by entry instead."
+   ^T3_SPM == 2
+END IF
 IF ^T3_SPM = 3
    ^ndt == 0
    ^nt5 == 0
    FOR ^p 1 ^TF_NP
-      IF ^TF_KIND(^p) = 5
+      IF ^TF_KIND(^p) >= 5
          ^nt5 == ^nt5 + 1
       ELS
          ^ndt == ^ndt + 1
@@ -461,14 +961,14 @@ IF ^T3_SPM = 2
    END FOR
 END IF
 IF ^T3_SPM = 1
-   ! 元件号就是组号（没用到的元件那一条恒为 0）；玻璃厚度归它所在的元件，每个空气间隔单独一组
+   ! 元件号就是组号（没用到的元件那一条恒为 0）；玻璃厚度、各面的曲率归它所在的元件，每个空气间隔单独一组
    ^T3_NR == ^T3_NG
    FOR ^p 1 ^TF_NP
       ^gid == 0
       ^j == ^TF_SA(^p)
       FOR ^g 1 ^T3_NG
          IF (^j >= ^T3_GA(^g)) AND (^j <= ^T3_GB(^g))
-            IF (^TF_KIND(^p) < 5) OR (^j < ^T3_GB(^g))
+            IF (^TF_KIND(^p) <> 5) OR (^j < ^T3_GB(^g))
                ^gid == ^g
             END IF
          END IF
@@ -515,6 +1015,19 @@ FOR ^m 1 ^TF_XN
       WRI Q"   thickness class: axial compensator '1d' = image plane refocus" ^m
    END IF
 END FOR
+IF ^ncv > 0
+   WRI Q"   curvature class: 'd' surfaces, '1.2d' fringes each (test-plate fit as DLF, 546.1 nm, over the clear aperture); same axial compensators" ^ncv (ABSF(^TF_TFR))
+END IF
+IF ^T3_PJN > 0
+   WRI Q"   element compensators are projected out of the decentre / tilt entries (third order), 'd' degrees of freedom per direction:" ^T3_PJN
+   FOR ^m 1 ^T3_PJN
+      IF ^T3_PJK(^m) = 1
+         WRI Q"      decentre of S'2d'..'2d'" ^T3_PJA(^m) ^T3_PJB(^m)
+      ELS
+         WRI Q"      tilt of S'2d'..'2d' about its first vertex" ^T3_PJA(^m) ^T3_PJB(^m)
+      END IF
+   END FOR
+END IF
 IF ^T3_FWM = 1
    WRI "   field weights of the penalty: equal for all fields"
 END IF
@@ -524,7 +1037,20 @@ END IF
 IF (^T3_FWM <> 1) AND (^T3_FWM <> 2)
    WRI "   field weights of the penalty: lens WTF"
 END IF
-WRI Q"   field averages: H2 = '1.4d'  coma factor = '1.4d'" ^T3_H2 ^T3_CF
+IF ^T3_STM = 1
+   WRI "   statistic: tangential transverse aberration (wavefront slope along y, mean removed), scaled so that defocus equals its RMS wavefront value"
+   WRI Q"      change of tangential MTF at 50 lp/mm ~ - '2.3d' x RS^2  (an entry with RS = 0.10 costs '1.4d'; scales with the square of the frequency)" (^T3_KMT * 2500) (^T3_KMT * 25)
+END IF
+IF ^T3_PUM = 1
+   WRI "   pupil model: ellipse in stop coordinates (half widths sx, sy and centre y0 per field, stop radius = 1)"
+   FOR ^f 1 ^nf
+      IF ^f <= 25
+         WRI Q"      field '2d':  sx = '1.3d'  sy = '1.3d'  y0 = '2.3d'" ^f ^T3_PX(^f) ^T3_PY(^f) ^T3_P0(^f)
+      END IF
+   END FOR
+ELS
+   WRI Q"   field averages: H2 = '1.4d'  coma factor = '1.4d'" ^T3_H2 ^T3_CF
+END IF
 IF ^T3_CHO = 1
    WRI Q"   colour part (lateral colour from decentre / tilt, paraxial): on, 'd' wavelengths" ^T3_NW
 END IF
@@ -539,4 +1065,8 @@ IF ^T3_SPM = 3
 END IF
 ^T3_CHR == 0
 ^T3_SPL == 0
+^T3_PUP == 0
+^T3_STA == 0
 ^T3_FWM == 0
+^T3_PRJ == 0
+^TF_TFR == 0
