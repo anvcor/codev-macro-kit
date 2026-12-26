@@ -14,6 +14,8 @@ import { projectReadme, projectAgents, projectClaude } from './docs.js';
 
 export const KIT_VERSION = '0.1.0';
 export const SCHEMA = 1;
+export const DEFAULT_MACRO_PATTERN = '{name}_opt';
+export const HISTORY_DIR = 'history';
 // head / tail：紧挨着包在 AUT … GO 外面的行（比如让 AUT 跑两段的循环头、循环尾）；没有模块用到时宏和以前逐字相同
 export const SLOTS = ['decl', 'settings', 'pre', 'head', 'aut', 'control', 'tail', 'post'];
 
@@ -32,6 +34,46 @@ export function today(d = new Date()) {
   return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}`;
 }
 
+/** 本地时间戳 YYYYMMDD_HHMMSS（用于 history/ 归档防重名） */
+export function timeStamp(d = new Date()) {
+  const z = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}`;
+}
+
+/**
+ * 为即将被覆盖的旧宏和 project.json 计算 history/ 下的唯一归档文件名（纯函数，不覆盖已有归档）。
+ *   macroFile       : 例如 'P85_opt.seq' 或 'P85_opt_v1.seq'
+ *   diskVersion     : 磁盘上旧版 project.json 里的版本号（缺省为 null）
+ *   existingLower   : Set<string> 或 Map<string, any>，history/ 中已有文件的小写名集合
+ *   stamp           : 可选时间戳字符串（默认当前时间）
+ * 返回 { seqName, jsonName }
+ */
+export function archiveNames(macroFile, diskVersion, existingLower = new Set(), stamp = timeStamp()) {
+  const has = (name) => (existingLower instanceof Map ? existingLower.has(name.toLowerCase()) : existingLower.has(name.toLowerCase()));
+  const ext = /\.seq$/i.test(macroFile) ? macroFile.slice(-4) : '.seq';
+  const stem = macroFile.replace(/\.seq$/i, '');
+  const hasVer = Number.isInteger(Number(diskVersion)) && Number(diskVersion) >= 0 && diskVersion !== '' && diskVersion !== null && diskVersion !== undefined;
+  const vTag = hasVer ? `_v${Number(diskVersion)}` : '';
+  const seqBase = vTag && !stem.toLowerCase().endsWith(vTag.toLowerCase()) ? `${stem}${vTag}` : stem;
+  const jsonBase = vTag ? `project${vTag}` : 'project';
+
+  // 首选干净名（如 P85_opt_v1.seq + project_v1.json）；若已存在，再加时间戳（若同秒碰撞则加 _2, _3 ...）
+  const candidates = (suffix) => ({
+    seqName: `${seqBase}${suffix}${ext}`,
+    jsonName: `${jsonBase}${suffix}.json`,
+  });
+  let pick = vTag ? candidates('') : candidates(`_${stamp}`);
+  if (has(pick.seqName) || has(pick.jsonName)) {
+    pick = candidates(`_${stamp}`);
+    let k = 2;
+    while (has(pick.seqName) || has(pick.jsonName)) {
+      pick = candidates(`_${stamp}_${k}`);
+      k++;
+    }
+  }
+  return pick;
+}
+
 /** 新项目配置。overrides.modules[id] = { on, p } 只写和默认值不同的部分即可。 */
 export function newConfig(overrides = {}) {
   const date = overrides.date || today();
@@ -42,7 +84,7 @@ export function newConfig(overrides = {}) {
       name: 'NEWLENS',
       title: '',
       version: 1,
-      macroPattern: '{name}_opt_v{ver}',
+      macroPattern: DEFAULT_MACRO_PATTERN,
       lens: '',
       notes: '',
       created: date,
@@ -95,7 +137,7 @@ export function resolve(config) {
 
 /** 宏文件名（不含扩展名） */
 export function macroStem(project) {
-  return fillPattern(project.macroPattern || '{name}_opt_v{ver}', { name: project.name, ver: project.version });
+  return fillPattern(project.macroPattern || DEFAULT_MACRO_PATTERN, { name: project.name, ver: project.version });
 }
 
 export function build(config, libs = {}, opts = {}) {

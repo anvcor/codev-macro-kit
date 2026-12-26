@@ -677,6 +677,18 @@ export const CASES = [
     ],
   },
   {
+    id: 'macro_name_fixed_and_legacy',
+    preset: 'e11',
+    project: { name: 'T35FIX', version: 3 },
+    expect: [['T35FIX_opt.seq', true], ['版本 v3', true]],
+  },
+  {
+    id: 'macro_name_legacy_ver',
+    preset: 'e11',
+    project: { name: 'T35VER', version: 3, macroPattern: '{name}_opt_v{ver}' },
+    expect: [['T35VER_opt_v3.seq', true], ['版本 v3', true]],
+  },
+  {
     id: 'bad_name',
     preset: 'e11',
     project: { name: '中文项目' },

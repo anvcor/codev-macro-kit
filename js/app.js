@@ -2,7 +2,7 @@
 //
 // 界面里没有任何 CODE V 知识：模块卡片由 js/modules/* 的 params 自动生成（ui/form.js），
 // 生成全部交给 core/generator.js 的 build()。加新模块不用改这里。
-import { newConfig, resolve, build, macroStem, defaultsOf, today, KIT_VERSION } from './core/generator.js';
+import { newConfig, resolve, build, macroStem, defaultsOf, today, KIT_VERSION, DEFAULT_MACRO_PATTERN, HISTORY_DIR, archiveNames } from './core/generator.js';
 import { PRESETS, presetConfig } from './core/presets.js';
 import { getModule } from './modules/index.js';
 import { h, fill, clone } from './ui/dom.js';
@@ -360,7 +360,12 @@ async function loadProjectText(text, source, dir = null) {
   let msg = `已打开 ${P.name} v${P.version}（${source}）`;
   if (unknown.length) msg += `；忽略了不认识的模块：${unknown.join(', ')}`;
   if (raw.kit && raw.kit !== KIT_VERSION) msg += `；它由 kit ${raw.kit} 生成，现在是 ${KIT_VERSION}`;
-  if (dirFiles && r.macroFile && dirFiles.has(r.macroFile.toLowerCase())) msg += `。文件夹里已有 ${r.macroFile}，改约束前先点「新版本」`;
+  if (dirFiles && r.macroFile && dirFiles.has(r.macroFile.toLowerCase())) {
+    const fixedPat = !/\{ver\}/i.test(String(P.macroPattern || DEFAULT_MACRO_PATTERN));
+    msg += fixedPat
+      ? `。写入时会自动把旧版归档到 ${HISTORY_DIR}/ 并原地更新 ${r.macroFile}`
+      : `。文件夹里已有 ${r.macroFile}，写入时可升版本或自动备份到 ${HISTORY_DIR}/ 后覆盖`;
+  }
   if (!dir && io.fsSupported()) msg += '。要直接写回原文件夹，请用「打开项目 → 选项目文件夹」';
   toast(msg, unknown.length ? 'warn' : 'ok', 8000);
   return true;
@@ -436,19 +441,47 @@ async function writeFolder() {
     return;
   }
 
-  // 列出会新建 / 覆盖的文件；只写 build() 的文件，文件夹里别的文件（旧版本的宏等）一律不动
+  // 列出会新建 / 覆盖的文件；读取磁盘现有 project.json 版本号与 history/ 已有归档
   let existing = new Map();
+  let diskVer = null;
+  let histExisting = new Map();
   try {
-    if (dir) existing = await io.listFiles(dir);
+    if (dir) {
+      existing = await io.listFiles(dir);
+      const diskProjText = await io.readTextIfExists(dir, 'project.json');
+      if (diskProjText) {
+        try {
+          const dp = JSON.parse(diskProjText.replace(/^\uFEFF/, ''));
+          if (dp?.project?.version !== undefined && Number.isInteger(Number(dp.project.version))) diskVer = Number(dp.project.version);
+        } catch {
+          /* ignore */
+        }
+      }
+      const histSub = await io.subdirIfExists(dir, HISTORY_DIR);
+      if (histSub) histExisting = await io.listFiles(histSub);
+    }
   } catch (e) {
     toast('读文件夹失败：' + e.message, 'error');
     return;
   }
+
+  const P = state.cfg.project;
   const files = r.files;
   const outNames = new Set(files.map((f) => f.name.toLowerCase()));
-  const macroExists = existing.has(r.macroFile.toLowerCase());
+  const diskMacroName = existing.get(r.macroFile.toLowerCase()) || null;
+  const macroExists = !!diskMacroName;
+  const fixedPat = !/\{ver\}/i.test(String(P.macroPattern || DEFAULT_MACRO_PATTERN));
+  const alreadyBumped = diskVer !== null && Number(P.version) > Number(diskVer);
+  const nextVer = Math.max(Number(P.version) || 0, Number(diskVer) || 0, ...(state.cfg.history || []).map((x) => Number(x.ver) || 0)) + 1;
+  const archVer = diskVer !== null ? diskVer : Number(P.version) || 1;
+  const archPreview = macroExists ? archiveNames(diskMacroName, archVer, histExisting) : null;
   const others = [...existing.entries()].filter(([k]) => !outNames.has(k)).map(([, v]) => v).sort();
   const nOver = files.filter((f) => existing.has(f.name.toLowerCase())).length;
+
+  let archiveOld = true;
+  let macroRow = null;
+  let macroStatusTd = null;
+  let archPreviewEl = null;
 
   const tbl = h(
     'table',
@@ -459,60 +492,152 @@ async function writeFolder() {
       files.map((f) => {
         const ex = existing.has(f.name.toLowerCase());
         const isMacroOver = ex && f.name === r.macroFile;
-        return h(
-          'tr',
-          { class: isMacroOver ? 'danger' : null },
-          h('td', { class: 'mono' }, f.name),
-          h('td', { class: `wst ${ex ? 'over' : 'new'}` }, ex ? '覆盖' : '新建'),
-        );
+        const stTd = h('td', { class: `wst ${ex ? 'over' : 'new'}` }, isMacroOver ? '归档后更新' : ex ? '覆盖' : '新建');
+        const tr = h('tr', {}, h('td', { class: 'mono' }, f.name), stTd);
+        if (isMacroOver) {
+          macroRow = tr;
+          macroStatusTd = stTd;
+        }
+        return tr;
       }),
     ),
   );
+
+  const archChk = macroExists
+    ? h('input', {
+        type: 'checkbox',
+        checked: true,
+        onchange: (e) => {
+          archiveOld = e.target.checked;
+          if (macroRow) macroRow.classList.toggle('danger', !archiveOld);
+          if (macroStatusTd) macroStatusTd.textContent = archiveOld ? '归档后更新' : '直接覆盖（不备份）';
+          if (archPreviewEl) {
+            archPreviewEl.textContent = archiveOld
+              ? `归档目标：${HISTORY_DIR}/${archPreview.seqName}  +  ${HISTORY_DIR}/${archPreview.jsonName}（包含磁盘上现有的手改内容）`
+              : '已关闭归档：磁盘上的旧版宏和手改内容将被直接覆盖丢失！';
+            archPreviewEl.style.color = archiveOld ? '' : 'var(--err)';
+          }
+        },
+      })
+    : null;
+  if (macroExists) {
+    archPreviewEl = h(
+      'div',
+      { class: 'arch-preview mono' },
+      `归档目标：${HISTORY_DIR}/${archPreview.seqName}  +  ${HISTORY_DIR}/${archPreview.jsonName}（包含磁盘上现有的手改内容）`,
+    );
+  }
+
+  let macroNote = null;
+  if (macroExists) {
+    if (alreadyBumped) {
+      macroNote = h(
+        'div',
+        { class: 'note info' },
+        `版本已从 v${diskVer} 升至 v${P.version}：写入前将自动把原磁盘的 ${diskMacroName} 和 project.json 归档到 ${HISTORY_DIR}/，再原地更新 ${r.macroFile}（CODE V 无需重新拖入）。`,
+      );
+    } else if (fixedPat) {
+      macroNote = h(
+        'div',
+        { class: 'note info' },
+        `文件夹里已有 ${diskMacroName}（磁盘为 v${archVer}）。推荐「升到 v${nextVer} 并归档旧版写入」：旧版（含手改）自动存入 ${HISTORY_DIR}/，主宏文件名仍保持 ${r.macroFile}，CODE V 无需重拖。`,
+      );
+    } else {
+      macroNote = h(
+        'div',
+        { class: 'note warn' },
+        `当前版本的宏 ${diskMacroName} 已经在文件夹里了。可以「升到 v${nextVer} 另存新文件」，或勾选下方归档到 ${HISTORY_DIR}/ 后再覆盖写入。`,
+      );
+    }
+  }
+
   const body = [
     h('p', {}, '写到：', h('b', { class: 'mono' }, where)),
+    macroNote,
     macroExists
-      ? h('div', { class: 'note err' }, `当前版本的宏 ${r.macroFile} 已经在文件夹里了 —— 版本号可能没升。覆盖会丢掉上次生成的内容和你在宏里的手改。`)
+      ? h(
+          'div',
+          { class: 'arch-box' },
+          h('label', { class: 'chk' }, archChk, h('b', {}, `写入前把旧版宏与 project.json 归档到 ${HISTORY_DIR}/`)),
+          archPreviewEl,
+        )
       : null,
-    h('p', { class: 'muted' }, `共 ${files.length} 个文件：新建 ${files.length - nOver}，覆盖 ${nOver}。UTF-8 无 BOM，CRLF 原样。`),
+    h('p', { class: 'muted' }, `共 ${files.length} 个文件：新建 ${files.length - nOver}，更新 ${nOver}。UTF-8 无 BOM，CRLF 原样。`),
     tbl,
     others.length
       ? h(
           'div',
           { class: 'keep' },
-          h('div', { class: 'muted' }, `文件夹里另外 ${others.length} 个文件不会动${others.some((n) => /\.seq$/i.test(n)) ? '（包括其他版本的宏）' : ''}：`),
+          h('div', { class: 'muted' }, `文件夹里另外 ${others.length} 个文件不会动${others.some((n) => /\.seq$/i.test(n)) ? '（包括其他宏与 history/）' : ''}：`),
           h('div', { class: 'mono small keep-list' }, others.slice(0, 40).join('   ') + (others.length > 40 ? ' …' : '')),
         )
       : null,
   ];
-  const v = await modal({
-    title: '写入文件夹',
-    wide: true,
-    body,
-    buttons: macroExists
+
+  const buttons = !macroExists
+    ? [
+        { label: `写入 ${files.length} 个文件`, value: 'write', primary: true },
+        { label: '取消', value: null },
+      ]
+    : alreadyBumped
       ? [
-          { label: '先升版本', value: 'bump', primary: true },
-          { label: '仍然覆盖写入', value: 'write', danger: true },
+          { label: `归档 v${diskVer} 并写入 v${P.version}`, value: 'write', primary: true },
           { label: '取消', value: null },
         ]
-      : [
-          { label: `写入 ${files.length} 个文件`, value: 'write', primary: true },
-          { label: '取消', value: null },
-        ],
-  });
-  if (v === 'bump') {
-    // 宏已存在 ⇒ 文件夹一定已存在：记住它，升版本后直接再写
+      : fixedPat
+        ? [
+            { label: `升到 v${nextVer} 并归档旧版写入`, value: 'bumpWrite', primary: true },
+            { label: `保持 v${P.version} 归档并覆盖`, value: 'write' },
+            { label: '取消', value: null },
+          ]
+        : [
+            { label: `升到 v${nextVer} 另存新文件`, value: 'bumpWrite', primary: true },
+            { label: '归档旧版并覆盖写入', value: 'write' },
+            { label: '取消', value: null },
+          ];
+
+  const v = await modal({ title: '写入文件夹', wide: true, body, buttons });
+  if (!v) return;
+
+  let finalResult = r;
+  if (v === 'bumpWrite') {
     state.dir = dir;
     state.dirFiles = existing;
-    if (await bumpVersion()) return writeFolder();
-    project.refreshLive();
-    return;
+    if (!(await bumpVersion())) {
+      project.refreshLive();
+      return;
+    }
+    finalResult = regen(false);
+    if (finalResult.errors.length) {
+      await alertBox('有错误，不能写入', h('ul', { class: 'errlist' }, finalResult.errors.map((e) => h('li', {}, e))));
+      return;
+    }
   }
-  if (v !== 'write') return;
 
   try {
     if (!dir) dir = await parent.getDirectoryHandle(name, { create: true });
+
+    // 写入前归档：若目标宏文件已在磁盘上且勾选归档，先原样把旧宏与旧 project.json 备份进 history/
+    let archivedMsg = '';
+    const targetOldMacro = existing.get(finalResult.macroFile.toLowerCase()) || null;
+    if (archiveOld && targetOldMacro) {
+      const oldMacroText = await io.readTextIfExists(dir, targetOldMacro);
+      const oldProjText = await io.readTextIfExists(dir, 'project.json');
+      const newMacroText = finalResult.files.find((f) => f.name === finalResult.macroFile)?.text ?? '';
+      const newProjText = finalResult.files.find((f) => f.name === 'project.json')?.text ?? '';
+      const unchanged = oldMacroText === newMacroText && (oldProjText === null || oldProjText === newProjText);
+      if (oldMacroText != null && !unchanged) {
+        const histDir = await io.ensureSubdir(dir, HISTORY_DIR);
+        const histNow = await io.listFiles(histDir);
+        const arch = archiveNames(targetOldMacro, archVer, histNow);
+        await io.writeText(histDir, arch.seqName, oldMacroText);
+        if (oldProjText != null) await io.writeText(histDir, arch.jsonName, oldProjText);
+        archivedMsg = `已归档旧版到 ${HISTORY_DIR}/${arch.seqName}；`;
+      }
+    }
+
     const failed = [];
-    for (const f of files) {
+    for (const f of finalResult.files) {
       try {
         await io.writeText(dir, f.name, f.text);
       } catch (e) {
@@ -527,9 +652,9 @@ async function writeFolder() {
     }
     project.refreshLive();
     if (failed.length) await alertBox('有文件没写成', h('ul', { class: 'errlist' }, failed.map((x) => h('li', {}, x))));
-    else toast(`已写入 ${files.length} 个文件到 ${dir.name}/（以后写入直接写到这里）`, 'ok', 5000);
+    else toast(`${archivedMsg}已写入 ${finalResult.files.length} 个文件到 ${dir.name}/（v${state.cfg.project.version}）`, 'ok', 6000);
   } catch (e) {
-    toast('写入失败：' + e.message, 'error', 7000);
+    toast('写入失败（旧文件未被覆盖）：' + e.message, 'error', 7000);
   }
 }
 

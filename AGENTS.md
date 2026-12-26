@@ -8,7 +8,8 @@
 
 ```
 <项目名>/                     ← 只能 ASCII（CODE V 对中文/空格路径处理不好）
-  <项目名>_opt_v<N>.seq       优化宏（版本号递增，旧版本不覆盖）
+  <项目名>_opt.seq            当前优化宏（默认固定文件名，CODE V 不用重拖；也可改回 {name}_opt_v{ver}）
+  history/                    升版或覆盖前自动归档的旧版 .seq 与 project.json
   set_tol.seq                 公差宏
   *DEF.SEQ / *_DEF.SEQ        函数库（宏用相对路径 IN，必须同目录）
   project.json                全部生成参数（拖回网页可继续编辑、升级）
@@ -369,7 +370,7 @@ export default {
 
 ```bash
 node tests/run.mjs                       # 必须"全部通过"；Node: E:\claude_cache\node\node-v24.22.2-win-x64\node.exe
-python tools/cv_check.py --project tests/out/e11_cv115 --macro T35F14_opt_v1.seq --lens <带非球面的镜头 .seq>
+python tools/cv_check.py --project tests/out/e11_cv115 --macro T35F14_opt.seq --lens <带非球面的镜头 .seq>
 ```
 
 - 加模块时在 `tests/cases.mjs` 加用例（`expect` 写宏里应有/不应有的文字）。

@@ -17,7 +17,7 @@ export function projectReadme(info) {
     `3. 命令行输入 \`IN ${stem}\`。`,
     '4. 优化完 `SAV` 存成下一个镜头版本（E1 → E2 …），在下面的版本记录里写一句。',
     '',
-    '改约束：把 `project.json` 拖回生成器网页，改完点「新版本」再生成，旧版本的宏保留不动。',
+    '改约束：把 `project.json` 拖回生成器网页，改完点「写入文件夹」即可升版并自动把旧版宏和 `project.json` 归档到 `history/`，主宏文件名不变，CODE V 不用重新拖入。',
     '一次性的小改可以直接改宏；要长期保留的写进生成器的「手写代码」模块。',
   );
   lines.push('', '## 宏里有什么', '');
@@ -32,7 +32,7 @@ export function projectReadme(info) {
     if (/\.seq$/i.test(f)) lines.push(`- \`${f}\` 公差宏 / 其他宏`);
   }
   if (libs.length) lines.push(`- 函数库（优化宏用相对路径 IN，必须和宏在同一文件夹）：${libs.map((f) => '`' + f + '`').join(' ')}`);
-  lines.push('- `project.json` 生成参数（拖回网页可以继续编辑、升级）', '- `AGENTS.md` / `CLAUDE.md` 给 AI 助手看的约定');
+  lines.push('- `project.json` 生成参数（拖回网页可以继续编辑、升级）', '- `history/` 历次升级/覆盖前自动归档的旧版宏与 `project.json`（拖回任意旧 json 可恢复该版参数）', '- `AGENTS.md` / `CLAUDE.md` 给 AI 助手看的约定');
   lines.push('', '## 版本记录', '', '| 版本 | 日期 | 说明 |', '|---|---|---|');
   for (const h of cfg.history || []) lines.push(`| v${h.ver} | ${h.date || ''} | ${String(h.note || '').replace(/\|/g, '/')} |`);
   lines.push('', '## 镜头版本', '', '| 镜头 | 由哪个宏得到 | 说明 |', '|---|---|---|', '|  |  |  |', '');
@@ -49,7 +49,7 @@ export function projectAgents(info) {
 
 1. **用户自己跑优化。** 只写 / 改宏，不写批量优化脚本，不替用户跑 AUT / TOR 做实验。
    允许的检查：在副本上跑 1 个循环确认宏能加载（工具：codev-macro-kit 仓库里的 \`tools/cv_check.py\`）。
-2. **不覆盖旧版本。** 改宏 = 新文件（\`${stem}\` → 版本号 +1），旧的留着；README 的版本记录加一行。
+2. **不丢旧版本。** 默认主宏保持固定文件名（\`${macroFile}\`，CODE V 无需重拖），每次升版或覆盖前先把旧宏和 \`project.json\` 归档到 \`history/\`；若使用带版本号格式（\`{name}_opt_v{ver}\`）则按版本号递增另存；README 的版本记录加一行。
 3. **路径和文件名只用 ASCII**（CODE V 对中文/空格路径处理不好）；带引号的路径里，反斜杠后不要跟 a b f n r t v。
 4. 文本 UTF-8、CRLF 换行。
 

@@ -1,5 +1,5 @@
 // project.js — 项目卡片：项目名 / 标题 / 起点镜头 / 备注 / 宏文件名格式 / 版本号 + 「新版本」/ 版本记录 / 预设
-import { macroStem } from '../core/generator.js';
+import { macroStem, DEFAULT_MACRO_PATTERN, HISTORY_DIR } from '../core/generator.js';
 import { PRESETS } from '../core/presets.js';
 import { h } from './dom.js';
 
@@ -51,6 +51,20 @@ export function createProjectCard(root, app) {
     });
     const bump = h('button', { type: 'button', class: 'primary-soft', onclick: () => app.bumpVersion() }, '新版本');
 
+    const patIn = text('macroPattern', { mono: true, placeholder: DEFAULT_MACRO_PATTERN });
+    const patToggle = h('button', {
+      type: 'button',
+      class: 'link small',
+      onclick: () => {
+        const cur = String(P().macroPattern || DEFAULT_MACRO_PATTERN);
+        const next = /\{ver\}/i.test(cur) ? '{name}_opt' : '{name}_opt_v{ver}';
+        P().macroPattern = next;
+        patIn.value = next;
+        app.changed();
+        refreshLive();
+      },
+    });
+    live.patToggle = patToggle;
     const preset = h('select', { title: '换预设会把各模块参数换成该预设的默认值' });
     for (const pr of PRESETS) preset.append(h('option', { value: pr.id, title: pr.help }, pr.label));
     if (!PRESETS.some((pr) => pr.id === p.preset)) preset.append(h('option', { value: p.preset || '' }, p.preset || '（无）'));
@@ -88,7 +102,11 @@ export function createProjectCard(root, app) {
           field('标题', text('title', { placeholder: '可写中文，如 35mm F1.4 降敏' })),
           field('起点镜头文件', text('lens', { mono: true, placeholder: '如 T35F14_E1.len' })),
           field('预设', preset, h('div', { class: 'help' }, (PRESETS.find((x) => x.id === p.preset) || {}).help || '')),
-          field('宏文件名格式', text('macroPattern', { mono: true, placeholder: '{name}_opt_v{ver}' }), h('div', { class: 'help' }, '{name} = 项目名，{ver} = 版本号')),
+          field(
+            '宏文件名格式',
+            h('div', { class: 'row' }, patIn, patToggle),
+            h('div', { class: 'help' }, `{name} = 项目名，{ver} = 版本号；默认固定文件名（CODE V 不用重拖），写入时旧版自动归档到 ${HISTORY_DIR}/`),
+          ),
           field('宏文件', h('div', { class: 'row' }, live.file), live.fileNote),
           field('版本', h('div', { class: 'row' }, ver, bump, h('span', { class: 'muted small' }, `创建于 ${p.created || ''}`))),
           field('备注', text('notes', { area: true, placeholder: '写进 README.md' }), null, 'span2'),
@@ -109,15 +127,22 @@ export function createProjectCard(root, app) {
 
     const file = macroStem(p) + '.seq';
     const okFile = NAME_RE.test(file);
+    const fixedPat = !/\{ver\}/i.test(String(p.macroPattern || DEFAULT_MACRO_PATTERN));
+    if (live.patToggle) {
+      live.patToggle.textContent = fixedPat ? '改用带版本号' : '切回固定文件名';
+      live.patToggle.title = fixedPat ? '改为 {name}_opt_v{ver}（根目录按版本号并存）' : '改为 {name}_opt（CODE V 无需重拖，旧版自动归档到 history/）';
+    }
     live.file.textContent = file;
     live.file.classList.toggle('bad', !okFile);
     const files = app.state.dirFiles;
     const exists = !!(app.state.dir && files && files.has(file.toLowerCase()));
-    live.fileNote.className = 'file-note ' + (!okFile ? 'err' : exists ? 'warn' : '');
+    live.fileNote.className = 'file-note ' + (!okFile ? 'err' : exists ? (fixedPat ? 'info' : 'warn') : '');
     live.fileNote.textContent = !okFile
       ? '宏文件名' + NAME_ERR
       : exists
-        ? '文件夹里已经有这个文件：改了约束请先点「新版本」，否则写入时会覆盖它。'
+        ? fixedPat
+          ? `固定入口文件名：写入时会自动把旧版宏与 project.json 归档到 ${HISTORY_DIR}/，再原地更新（CODE V 不用重拖）。`
+          : `文件夹里已有这个版本：写入时可升版本，或把旧版自动备份到 ${HISTORY_DIR}/ 后覆盖。`
         : '';
 
     const d = app.state.dir;

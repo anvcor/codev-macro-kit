@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { build } from '../js/core/generator.js';
+import { build, archiveNames } from '../js/core/generator.js';
 import { presetConfig } from '../js/core/presets.js';
 import { CASES } from './cases.mjs';
 
@@ -66,6 +66,30 @@ for (const c of CASES.filter((c) => c.id.includes(filter))) {
   const ok = !!m && missing.length === 0;
   if (!ok) bad++;
   console.log(`${ok ? 'OK  ' : 'FAIL'} lib_files_listed       js/app.js 的 LIB_FILES ${ok ? '包含 lib/ 的全部文件' : '缺：' + missing.join(' ')}`);
+}
+// 校验默认固定文件名（{name}_opt）与 history/ 归档命名（不覆盖已有归档、兼容旧带版本号格式）
+{
+  const checks = [];
+  const eq = (label, got, want) => checks.push([label, JSON.stringify(got) === JSON.stringify(want), `${JSON.stringify(got)} vs ${JSON.stringify(want)}`]);
+  const a1 = archiveNames('P85_opt.seq', 1, new Set(), '20261226_235500');
+  eq('fixed_first', a1, { seqName: 'P85_opt_v1.seq', jsonName: 'project_v1.json' });
+  const a2 = archiveNames('P85_opt.seq', 1, new Set(['p85_opt_v1.seq', 'project_v1.json']), '20261226_235500');
+  eq('fixed_second_ts', a2, { seqName: 'P85_opt_v1_20261226_235500.seq', jsonName: 'project_v1_20261226_235500.json' });
+  const a3 = archiveNames(
+    'P85_opt.seq',
+    1,
+    new Set(['p85_opt_v1.seq', 'p85_opt_v1_20261226_235500.seq']),
+    '20261226_235500',
+  );
+  eq('fixed_same_sec_dedup', a3, { seqName: 'P85_opt_v1_20261226_235500_2.seq', jsonName: 'project_v1_20261226_235500_2.json' });
+  const a4 = archiveNames('P85_opt_v2.seq', 2, new Set(), '20261226_235500');
+  eq('legacy_no_double_ver', a4, { seqName: 'P85_opt_v2.seq', jsonName: 'project_v2.json' });
+  const a5 = archiveNames('P85_opt.seq', null, new Set(), '20261226_235500');
+  eq('unknown_ver_ts', a5, { seqName: 'P85_opt_20261226_235500.seq', jsonName: 'project_20261226_235500.json' });
+  const fails = checks.filter(([, ok]) => !ok);
+  if (fails.length) bad += fails.length;
+  console.log(`${fails.length ? 'FAIL' : 'OK  '} archive_names          history/ 归档命名校验（${checks.length} 项）`);
+  for (const [label, , detail] of fails) console.log(`     FAIL ${label}: ${detail}`);
 }
 console.log(bad ? `\n${bad} 项不通过` : '\n全部通过');
 process.exit(bad ? 1 : 0);

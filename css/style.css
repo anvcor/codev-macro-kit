@@ -167,6 +167,7 @@ textarea { resize: vertical; }
 .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .stack { display: flex; flex-direction: column; gap: 4px; margin: 0 0 10px; }
 .note { border-radius: 5px; padding: 6px 10px; margin: 8px 0; border: 1px solid var(--border); }
+.note.info { background: var(--accent-weak); border-color: var(--accent-border); color: var(--accent); }
 .note.warn { background: var(--warn-weak); border-color: var(--warn-border); color: var(--warn); }
 .note.err { background: var(--err-weak); border-color: var(--err-border); color: var(--err); }
 
@@ -284,6 +285,7 @@ textarea { resize: vertical; }
 .file-out.bad { color: var(--err); }
 .file-note { font-size: 12px; }
 .file-note:empty { display: none; }
+.file-note.info { color: var(--muted); }
 .file-note.warn { color: var(--warn); background: var(--warn-weak); padding: 2px 6px; border-radius: 4px; }
 .file-note.err { color: var(--err); }
 .folder { font-size: 12px; min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -470,6 +472,8 @@ pre.code .s { color: var(--code-str); }
 .wtbl tr.danger td { background: var(--err-weak); color: var(--err); font-weight: 600; }
 .keep { border-top: 1px dashed var(--border); padding-top: 6px; }
 .keep-list { color: var(--muted); word-break: break-all; margin-top: 3px; }
+.arch-box { margin: 8px 0; padding: 8px 10px; border-radius: 5px; background: var(--panel-2); border: 1px solid var(--border); }
+.arch-preview { margin-top: 4px; font-size: 12px; color: var(--muted); }
 textarea.tool-in { min-height: 220px; font-size: 12px; }
 textarea.tool-in.drop { border-color: var(--accent); background: var(--accent-weak); }
 .filebtn {

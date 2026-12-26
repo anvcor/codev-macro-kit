@@ -23,6 +23,15 @@ export async function readText(dir, name) {
   return (await fh.getFile()).text();
 }
 
+export async function readTextIfExists(dir, name) {
+  try {
+    return await readText(dir, name);
+  } catch (e) {
+    if (e.name === 'NotFoundError') return null;
+    throw e;
+  }
+}
+
 /** 写 UTF-8（TextEncoder 不加 BOM），内容原样（生成器已经是 CRLF） */
 export async function writeText(dir, name, text) {
   const fh = await dir.getFileHandle(name, { create: true });
@@ -47,6 +56,16 @@ export async function subdirIfExists(parent, name) {
   } catch (e) {
     if (e.name === 'NotFoundError') return null;
     if (e.name === 'TypeMismatchError') throw new Error(`「${name}」已经是一个文件，不是文件夹`);
+    throw e;
+  }
+}
+
+/** 取得或创建子文件夹句柄 */
+export async function ensureSubdir(parent, name) {
+  try {
+    return await parent.getDirectoryHandle(name, { create: true });
+  } catch (e) {
+    if (e.name === 'TypeMismatchError') throw new Error(`「${name}」已经是一个文件，无法创建同名归档目录`);
     throw e;
   }
 }
