@@ -565,6 +565,25 @@ export const CASES = [
     expect: [['@TOL_GL', false], ['IN TOLGLDEF', false]],
   },
   {
+    id: 'rel_s2_cg',
+    preset: 'e11',
+    project: { name: 'T18CG', title: '18 F2.8 with CG' },
+    modules: {
+      desens_common: { p: { s1: 1, s2: -3 } },
+      tolerance: { p: { s1: 1, s2: -3 } },
+    },
+    expect: [
+      ['^UNI_S2 == (NUM S) - 3', true],
+      ['^UNI_S2 == -3', false],
+    ],
+    expectFiles: {
+      'set_tol.seq': [
+        ['^s2  == (NUM S) - 3', true],
+        ['SI-3', true],
+      ],
+    },
+  },
+  {
     id: 'bad_name',
     preset: 'e11',
     project: { name: '中文项目' },

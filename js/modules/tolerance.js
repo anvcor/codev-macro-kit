@@ -29,7 +29,7 @@ export default {
       fills: GRADES,
     },
     { key: 's1', label: '第一个光学面', type: 'number', default: 1, step: 1 },
-    { key: 's2', label: '最后一个光学面', type: 'number', default: 0, step: 1, help: '0 = (NUM S)-1；有保护玻璃/哑面时填实际最后一个光学面' },
+    { key: 's2', label: '最后一个光学面', type: 'number', default: 0, step: 1, help: '0 = (NUM S)-1；负数 -k = (NUM S)-k（如 -3 = SI-3，自动排除 2 面保护玻璃，增减镜片无需改面号）' },
     { key: 'fringe', label: '面形光圈 DLF [fringes]', type: 'number', default: 3, step: 0.5 },
     { key: 'irr', label: '不规则度 IRR [fringes]', type: 'number', default: 0.5, step: 0.1, help: 'CODE V 里 IRR = CYN + CYD（0° 和 45° 两个方向的柱面不规则度各给这个值）。填 0 = 不计入' },
     { key: 'index', label: '折射率 DLN', type: 'number', default: 0.0003, step: 0.0001 },
@@ -59,6 +59,11 @@ export default {
     const comps = list.map((e) => e.text);
     if (!comps.length) ctx.warn('公差宏：没有补偿器（补偿器表是空的，也没有手写），TOR 将不带补偿器。');
     const perSurf = p.tirMode === 'surf';
+    const s2v = Number(p.s2) || 0;
+    const s2Expr = s2v > 0 ? fmt(s2v) : s2v < 0 ? `(NUM S) - ${Math.abs(Math.round(s2v))}` : '(NUM S) - 1';
+    const s2Note = s2v < 0
+      ? `最后一个光学面（相对位置 SI-${Math.abs(Math.round(s2v))}，自动排除末尾保护玻璃与像面）`
+      : '最后一个光学面（不含像面）';
     const L = [];
     L.push(
       '! ==========================================================================',
@@ -85,7 +90,7 @@ export default {
       '',
       '! ---- 面号范围 ----',
       `^s1  == ${fmt(p.s1 || 1)}            ! 第一个光学面`,
-      `^s2  == ${Number(p.s2) > 0 ? fmt(p.s2) : '(NUM S) - 1'}            ! 最后一个光学面（不含像面）`,
+      `^s2  == ${s2Expr}            ! ${s2Note}`,
       '',
       '! ---- 单面公差 ----',
       `^t_fringe == ${fmt(p.fringe)}     ! 面形光圈 power        [fringes]`,

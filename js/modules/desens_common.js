@@ -18,7 +18,7 @@ export default {
       help: '留空 = 只用优化组态（Z1）。多个组态一起降敏会拖累像质，一般不要填；确实要时写 "1 2" 或 all。',
     },
     { key: 's1', label: '统计面范围：起', type: 'number', default: 1, step: 1 },
-    { key: 's2', label: '统计面范围：止', type: 'number', default: 0, step: 1, help: '0 = (NUM S)-1，即像面前最后一个面' },
+    { key: 's2', label: '统计面范围：止', type: 'number', default: 0, step: 1, help: '0 = (NUM S)-1（像面前最后一面）；负数 -k = (NUM S)-k（如 -3 = SI-3，自动排除 2 面保护玻璃）' },
   ],
   emit(p, ctx) {
     const comps = elementRanges(compList(ctx).list);
@@ -26,10 +26,13 @@ export default {
     const c = [comps[0] || {}, comps[1] || {}];
     const num = (v) => (Number.isFinite(v) ? String(v) : '0');
 
+    const s2v = Number(p.s2) || 0;
+    const s2Expr = s2v > 0 ? fmt(s2v) : s2v < 0 ? `(NUM S) - ${Math.abs(Math.round(s2v))}` : '(NUM S) - 1';
+
     const settings = [
       '! 降敏项统计的面范围（均匀化和敏感度项共用）；范围内的哑面（光阑）自动跳过',
       `^UNI_S1 == ${fmt(p.s1 || 1)}`,
-      `^UNI_S2 == ${Number(p.s2) > 0 ? fmt(p.s2) : '(NUM S) - 1'}`,
+      `^UNI_S2 == ${s2Expr}`,
       '! 补偿元件的面范围（来自补偿器表和手写的 CMP 行；不用的填 0）',
       `^CMP1_S1 == ${num(c[0].a)}`,
       `^CMP1_S2 == ${num(c[0].b)}`,
