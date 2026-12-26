@@ -1,0 +1,73 @@
+! ============================================================================
+! LATC_REPORT.SEQ
+! 打印 @LATC 的优化前 / 优化后诊断表：每个参与视场的各波长垂轴偏移 y(w)-y(ref) [um]、
+! 总色散跨度 Spread [um]、RMS 离散 [um] 及追迹失败数。
+! 用法：IN LATCDEF 并设好 ^LA_ 全局量之后  IN LATC_REPORT
+! ============================================================================
+GBL NUM ^LA_MODE ^LA_WMODE ^LA_NR ^LA_NF ^LA_FLD(12) ^LA_ZM
+GBL NUM ^LA_DY(12) ^LA_YM(12) ^LA_E(12) ^LA_SP ^LA_RMS ^LA_AX ^LA_BAD
+LCL NUM ^k ^f ^w ^nw ^wr ^v ^a ^n ^maxsp ^maxf ^badtot ^sp_um ^rms_um ^dy_um
+LCL STR ^mstr ^hdr ^lbl
+
+^nw == (NUM W)
+IF ^nw > 12
+   ^nw == 12
+END IF
+^wr == (REF Z^LA_ZM)
+IF ^LA_MODE = 1
+   ^mstr == "MID (vignetted pupil midpoint)"
+ELS
+   ^mstr == "CENTROID (vignetted ellipse Gauss quadrature)"
+END IF
+
+WRI " "
+WRI Q"LATC  zoom 'd'   mode: '46c'   wmode: 'd' (0=equal, 1=WTW)" ^LA_ZM ^mstr ^LA_WMODE
+WRI "  Fld   Spread[um]   RMS[um]   Bad   DeltaY vs REF [um] (W1..WN):"
+^hdr == "                                    "
+FOR ^w 1 ^nw
+   ^lbl == TRUNC(NUM_TO_STR((WL W^w)))
+   IF ^w = ^wr
+      ^lbl == CONCAT(^lbl, "*")
+   END IF
+   WHILE LENSTR(^lbl) < 9
+      ^lbl == CONCAT(" ", ^lbl)
+   END WHILE
+   ^hdr == CONCAT(^hdr, CONCAT(" ", ^lbl))
+END FOR
+WRI ^hdr
+
+^a == 0
+^n == 0
+^maxsp == 0
+^maxf == 0
+^badtot == 0
+FOR ^k 1 ^LA_NF
+   ^f == ^LA_FLD(^k)
+   ^v == @LATC(^f, ^LA_ZM, 0)
+   ^sp_um == ^LA_SP * 1000.0
+   ^rms_um == ^v * 1000.0
+   ^badtot == ^badtot + ^LA_BAD
+   IF ^LA_AX = 0
+      ^a == ^a + ^v * ^v
+      ^n == ^n + 1
+      IF ^sp_um > ^maxsp
+         ^maxsp == ^sp_um
+         ^maxf == ^f
+      END IF
+   END IF
+   IF ^nw <= 2
+      WRI Q"  F'2d'   '5d.4d'   '4d.4d'   '2d'    '4d.3d'  '4d.3d'" ^f ^sp_um ^rms_um ^LA_BAD (^LA_DY(1)*1000) (^LA_DY(2)*1000)
+   ELSE IF ^nw = 3
+      WRI Q"  F'2d'   '5d.4d'   '4d.4d'   '2d'    '4d.3d'  '4d.3d'  '4d.3d'" ^f ^sp_um ^rms_um ^LA_BAD (^LA_DY(1)*1000) (^LA_DY(2)*1000) (^LA_DY(3)*1000)
+   ELSE IF ^nw = 4
+      WRI Q"  F'2d'   '5d.4d'   '4d.4d'   '2d'    '4d.3d'  '4d.3d'  '4d.3d'  '4d.3d'" ^f ^sp_um ^rms_um ^LA_BAD (^LA_DY(1)*1000) (^LA_DY(2)*1000) (^LA_DY(3)*1000) (^LA_DY(4)*1000)
+   ELSE IF ^nw = 5
+      WRI Q"  F'2d'   '5d.4d'   '4d.4d'   '2d'    '4d.3d'  '4d.3d'  '4d.3d'  '4d.3d'  '4d.3d'" ^f ^sp_um ^rms_um ^LA_BAD (^LA_DY(1)*1000) (^LA_DY(2)*1000) (^LA_DY(3)*1000) (^LA_DY(4)*1000) (^LA_DY(5)*1000)
+   ELS
+      WRI Q"  F'2d'   '5d.4d'   '4d.4d'   '2d'    '4d.3d'  '4d.3d'  '4d.3d'  '4d.3d'  '4d.3d'  '4d.3d'" ^f ^sp_um ^rms_um ^LA_BAD (^LA_DY(1)*1000) (^LA_DY(2)*1000) (^LA_DY(3)*1000) (^LA_DY(4)*1000) (^LA_DY(5)*1000) (^LA_DY(6)*1000)
+   END IF
+END FOR
+IF ^n > 0
+   WRI Q"LATC  'd' off-axis fields: RMS = '4d.4d' um   Max spread = '5d.4d' um (at F'd')   failed = 'd'" ^n (SQRTF(^a / ^n) * 1000.0) ^maxsp ^maxf ^badtot
+END IF
+WRI " "

@@ -1,0 +1,403 @@
+! ============================================================================
+! LATC_DEF.SEQ
+! 只包含 @LATC 和 @LATCA 的函数体定义。不要直接 IN 这个文件——请运行 LATCDEF.SEQ
+! （先 DRO FCT 再 IN 本文件，避免"重复定义"报错）。
+!
+! @LATC(fld, zm, wsel)    基于渐晕光瞳中点 / 椭圆光瞳几何质心的全波长垂轴色差 [mm]
+! @LATCA(zm)              一次算完 ^LA_FLD(1..^LA_NF) 里的所有视场，结果放进全局数组
+!
+!   为什么不用 CODE V 自带的 LAT？
+!     1. 自带 LAT 只管一对波长（短波-长波），且基于未渐晕主光线 R1（光阑中心）。
+!     2. 高渐晕离轴视场下，R1 偏离实际通光束中心；有明显色彗差时，单根主光线还会
+!        与真实光斑能量中心脱节（见 LATCOLOR_ALL 的 CRA vs PSF_CRA 对比）。
+!     3. 本函数用实光线（RAYRSI 标定 + RAYTRA 批追迹）计算每个有效波长的像高 y(w)：
+!          ^LA_MODE = 1（mid）     ：渐晕光瞳中点 ((VLX-VUX)/2, (VLY-VUY)/2) 单光线，
+!                                    对应 CRA / R6 垂轴色差（1 次 RAYTRA / 波长）。
+!          ^LA_MODE = 2（centroid）：渐晕椭圆光瞳半圆高斯求积（^LA_NR = 2 或 3 环 × 4 方位，
+!                                    即 8 或 12 次 RAYTRA / 波长）的几何质心 y_bar(w)，
+!                                    同时计入渐晕偏移与色彗差导致的重心漂移，直接拉齐多色 Spot 中心。
+!
+!   误差量定义（对全部有效波长 WTW > 0）：
+!     m = sum(ww(w) * y(w)) / sum(ww(w))    （各波长像高的加权平均）
+!     d(w) = y(w) - m                       [mm]
+!     RMS = SQRTF( sum(ww(w) * d(w)^2) / sum(ww(w)) )
+!     逐项偏差 ^LA_E(w) = SQRTF(nwa * ww(w) / swa) * d(w)
+!       满足 sum_{w=1..nw} ^LA_E(w)^2 = nwa * RMS^2（零点处平滑可微、各波长不互相抵消）。
+!
+!   wsel 参数：
+!     wsel = 0    返回当前视场各波长像高的 RMS 离散 [mm]（恒 >= 0；适合硬上限或单条软约束）
+!     wsel = -w   返回第 w 个波长的逐项偏差 ^LA_E(w) [mm]（带符号；逐项软约束用 @LATCA）
+!     wsel = w    （1..nw）返回第 w 个波长相对参考波长的垂轴色差 y(w) - y(ref) [mm]
+!
+!   全局设置（主宏在 AUT 之前赋值）：
+!     ^LA_MODE    1 = 渐晕光瞳中点单光线 (mid / CRA)    2 = 渐晕椭圆光瞳几何质心 (centroid，默认)
+!     ^LA_WMODE   0 = 全部有效波长等权（WTW > 0）       1 = 按镜头 WTW 加权
+!     ^LA_NR      质心模式径向高斯环带数：2（8 光线/波长）或 3（12 光线/波长，默认）
+!   诊断输出（每次调用刷新，供 LATC_REPORT.SEQ 使用）：
+!     ^LA_DY(w)   第 w 个波长相对参考波长的偏移 y(w) - y(ref) [mm]（与 LATCOLOR_ALL 同号同口径）
+!     ^LA_YM(w)   第 w 个波长相对加权平均的偏移 y(w) - m [mm]
+!     ^LA_E(w)    逐项加权偏差 [mm]
+!     ^LA_SP      当前视场总色散跨度 max(y) - min(y) [mm]
+!     ^LA_RMS     当前视场 RMS 离散 [mm]
+!     ^LA_AX      1 = 轴上视场（垂轴色差恒为 0）
+!     ^LA_BAD     追迹失败计数（失败波长按惩罚值 ^pen 计，保证 AUT 试探步不逃向失败区）
+!
+!   线程安全与速度：
+!     仅调用 RAYRSI / RAYTRA，不修改镜头、不在 AUT 中打印光线报错；GBL 变量每线程独立。
+!     适用：共轴系统、Y 子午视场（X = 0）、普通光瞳方式（无 WID）、波长数 <= 12。
+!     像面支持曲面（光线延长到像面顶点切平面）。
+! ============================================================================
+
+FCT @LATC(NUM ^fld, NUM ^zm, NUM ^wsel)
+    GBL NUM ^LA_MODE ^LA_WMODE ^LA_NR
+    GBL NUM ^LA_DY(12) ^LA_YM(12) ^LA_E(12) ^LA_SP ^LA_RMS ^LA_AX ^LA_BAD
+    NUM ^rin(4) ^tin(4) ^tout(8) ^ww(12) ^okw(12) ^yw(12)
+    NUM ^rr(3) ^rw(3) ^ca(4) ^sa(4)
+    NUM ^f ^z ^nw ^wr ^w ^i ^j ^nr ^mode ^ok ^ax ^bad ^cf ^nwa
+    NUM ^vuy ^vly ^vux ^vlx ^cx ^cy ^hx ^hy
+    NUM ^t ^zj ^xc ^yc ^txc ^tyc ^pax ^pay ^pbx ^pby ^tax ^tay ^tbx ^tby
+    NUM ^ex ^ey ^px ^py ^qs ^ys ^yray ^wfail
+    NUM ^swa ^sw ^my ^yref ^ymin ^ymax ^v2 ^g ^d ^pen ^res
+
+    ^f == ^fld
+    ^z == ^zm
+    IF (^z < 1) OR (^z > (NUM Z))
+        ^z == 1
+    END IF
+    IF (^f < 1) OR (^f > (NUM F))
+        ^f == 1
+    END IF
+    ^nw == (NUM W)
+    IF ^nw > 12
+        ^nw == 12
+    END IF
+    ^wr == (REF Z^z)
+    IF (^wr < 1) OR (^wr > ^nw)
+        ^wr == 1
+    END IF
+
+    ^mode == ^LA_MODE
+    IF (^mode <> 1) AND (^mode <> 2)
+        ^mode == 2
+    END IF
+    ^nr == ^LA_NR
+    IF (^nr <> 2) AND (^nr <> 3)
+        ^nr == 3
+    END IF
+
+    ! 追迹失败惩罚（mm）：焦距的 0.5%，限幅 [0.05, 5] mm
+    ^pen == 0.005 * ABSF((EFL Z^z))
+    IF ^pen < 0.05
+        ^pen == 0.05
+    END IF
+    IF ^pen > 5
+        ^pen == 5
+    END IF
+    ^bad == 0
+
+    ! ---- 有效波长权重（WTW > 0 参与；若全为 0 则全部等权）----
+    ^swa == 0
+    ^nwa == 0
+    FOR ^w 1 ^nw
+        ^ww(^w) == 0
+        ^LA_DY(^w) == 0
+        ^LA_YM(^w) == 0
+        ^LA_E(^w) == 0
+        ^yw(^w) == 0
+        ^okw(^w) == 0
+        IF (WTW W^w Z^z) > 0
+            ^nwa == ^nwa + 1
+            IF ^LA_WMODE = 1
+                ^ww(^w) == (WTW W^w Z^z)
+            ELS
+                ^ww(^w) == 1
+            END IF
+            ^swa == ^swa + ^ww(^w)
+        END IF
+    END FOR
+    IF ^swa <= 0
+        ^nwa == ^nw
+        FOR ^w 1 ^nw
+            ^ww(^w) == 1
+        END FOR
+        ^swa == ^nw
+    END IF
+
+    ! ---- 渐晕后光瞳的中心和半宽（未渐晕光瞳归一化坐标）----
+    ^vuy == (VUY F^f Z^z)
+    ^vly == (VLY F^f Z^z)
+    ^vux == (VUX F^f Z^z)
+    ^vlx == (VLX F^f Z^z)
+    ^cy == (^vly - ^vuy) / 2
+    ^hy == 1 - (^vuy + ^vly) / 2
+    ^cx == (^vlx - ^vux) / 2
+    ^hx == 1 - (^vux + ^vlx) / 2
+
+    ! ---- 标定：参考波长主光线 + 物方线性光瞳映射 ----
+    ^rin(1) == 0
+    ^rin(2) == 0
+    ^rin(3) == 0
+    ^rin(4) == 0
+    ^cf == 0
+    ^ax == 0
+    ^ok == RAYRSI(^z, ^wr, ^f, 0, ^rin)
+    IF ^ok <> 0
+        ^cf == 1
+        ^bad == ^bad + 1
+    END IF
+    IF ^cf = 0
+        ^t == (N S0)
+        ^txc == (L S0) / ^t
+        ^tyc == (M S0) / ^t
+        ^zj == (Z S1)
+        ^xc == (X S1) - ^zj * ^txc
+        ^yc == (Y S1) - ^zj * ^tyc
+        ! 轴上对称视场：垂轴色差恒为 0，直接跳过多光线追迹
+        IF (ABSF((Y SI)) + ABSF((X SI)) < 1.0E-9) AND (ABSF(^cy) + ABSF(^cx) < 1.0E-9) AND (ABSF(^hx - ^hy) < 1.0E-9)
+            ^ax == 1
+        END IF
+        IF (^ax = 0)
+            IF ABSF((THI S0 Z^z)) >= 1.0E8
+                ^pax == (EPD Z^z) / 2
+                ^pay == 0
+                ^pbx == 0
+                ^pby == ^pax
+                ^tax == 0
+                ^tay == 0
+                ^tbx == 0
+                ^tby == 0
+            ELS
+                ^ex == 0.3 * ^hx
+                IF ^ex <= 0
+                    ^ex == 0.3
+                END IF
+                ^ey == 0.3 * (1 - ^vuy)
+                IF ^ey <= 0
+                    ^ey == 0.3
+                END IF
+                ^rin(1) == ^ex
+                ^rin(2) == 0
+                ^ok == RAYRSI(^z, ^wr, ^f, 0, ^rin)
+                IF ^ok <> 0
+                    ^cf == 1
+                    ^bad == ^bad + 1
+                ELS
+                    ^t == (N S0)
+                    ^zj == (Z S1)
+                    ^tax == ((L S0) / ^t - ^txc) / ^ex
+                    ^tay == ((M S0) / ^t - ^tyc) / ^ex
+                    ^pax == ((X S1) - ^zj * (L S0) / ^t - ^xc) / ^ex
+                    ^pay == ((Y S1) - ^zj * (M S0) / ^t - ^yc) / ^ex
+                END IF
+                ^rin(1) == 0
+                ^rin(2) == ^ey
+                ^ok == RAYRSI(^z, ^wr, ^f, 0, ^rin)
+                IF ^ok <> 0
+                    ^cf == 1
+                    ^bad == ^bad + 1
+                ELS
+                    ^t == (N S0)
+                    ^zj == (Z S1)
+                    ^tbx == ((L S0) / ^t - ^txc) / ^ey
+                    ^tby == ((M S0) / ^t - ^tyc) / ^ey
+                    ^pbx == ((X S1) - ^zj * (L S0) / ^t - ^xc) / ^ey
+                    ^pby == ((Y S1) - ^zj * (M S0) / ^t - ^yc) / ^ey
+                END IF
+            END IF
+        END IF
+    END IF
+
+    ! 轴上视场直接返回 0
+    IF (^ax = 1) AND (^cf = 0)
+        ^LA_SP == 0
+        ^LA_RMS == 0
+        ^LA_AX == 1
+        ^LA_BAD == 0
+        ^res == 0
+    ELS
+        ! 预置半圆高斯求积节点（对 r^2 in [0,1] 精确积分，最大半径 < 1 避免贴边误裁）
+        IF ^nr = 2
+            ^rr(1) == 0.459700843380983
+            ^rr(2) == 0.888073833977115
+            ^rw(1) == 0.5
+            ^rw(2) == 0.5
+        ELS
+            ^rr(1) == 0.335710687019729
+            ^rr(2) == 0.707106781186548
+            ^rr(3) == 0.941965145119893
+            ^rw(1) == 0.277777777777778
+            ^rw(2) == 0.444444444444444
+            ^rw(3) == 0.277777777777778
+        END IF
+        ! 半圆 4 个中点方位角 (-3pi/8, -pi/8, +pi/8, +3pi/8) 的 cos / sin
+        ^ca(1) == 0.382683432365090
+        ^sa(1) == -0.923879532511287
+        ^ca(2) == 0.923879532511287
+        ^sa(2) == -0.382683432511287
+        ^ca(3) == 0.923879532511287
+        ^sa(3) == 0.382683432511287
+        ^ca(4) == 0.382683432511287
+        ^sa(4) == 0.923879532511287
+
+        ! ---- 逐有效波长追迹 ----
+        ^sw == 0
+        ^my == 0
+        FOR ^w 1 ^nw
+            IF (^ww(^w) > 0) AND (^cf = 0)
+                IF ^mode = 1
+                    ! Mode 1: 渐晕光瞳中点单光线 (cx, cy)
+                    ^px == ^cx
+                    ^py == ^cy
+                    ^tin(1) == ^xc + ^px * ^pax + ^py * ^pbx
+                    ^tin(2) == ^yc + ^px * ^pay + ^py * ^pby
+                    ^tin(3) == ^txc + ^px * ^tax + ^py * ^tbx
+                    ^tin(4) == ^tyc + ^px * ^tay + ^py * ^tby
+                    ^ok == RAYTRA(^z, ^w, 0, ^tin, ^tout)
+                    IF (^ok = 0) AND (ABSF(^tout(6)) > 1.0E-12)
+                        ^yw(^w) == ^tout(2) - ^tout(3) * ^tout(5) / ^tout(6)
+                        ^okw(^w) == 1
+                        ^sw == ^sw + ^ww(^w)
+                        ^my == ^my + ^ww(^w) * ^yw(^w)
+                    ELS
+                        ^bad == ^bad + 1
+                    END IF
+                ELS
+                    ! Mode 2: 渐晕椭圆光瞳半圆高斯求积几何质心
+                    ^qs == 0
+                    ^ys == 0
+                    ^wfail == 0
+                    FOR ^i 1 ^nr
+                        FOR ^j 1 4
+                            ^px == ^cx + ^hx * ^rr(^i) * ^ca(^j)
+                            ^py == ^cy + ^hy * ^rr(^i) * ^sa(^j)
+                            ^tin(1) == ^xc + ^px * ^pax + ^py * ^pbx
+                            ^tin(2) == ^yc + ^px * ^pay + ^py * ^pby
+                            ^tin(3) == ^txc + ^px * ^tax + ^py * ^tbx
+                            ^tin(4) == ^tyc + ^px * ^tay + ^py * ^tby
+                            ^ok == RAYTRA(^z, ^w, 0, ^tin, ^tout)
+                            IF (^ok = 0) AND (ABSF(^tout(6)) > 1.0E-12)
+                                ^yray == ^tout(2) - ^tout(3) * ^tout(5) / ^tout(6)
+                                ^ys == ^ys + ^rw(^i) * ^yray
+                                ^qs == ^qs + ^rw(^i)
+                            ELS
+                                ^wfail == ^wfail + 1
+                            END IF
+                        END FOR
+                    END FOR
+                    IF (^wfail = 0) AND (^qs > 0)
+                        ^yw(^w) == ^ys / ^qs
+                        ^okw(^w) == 1
+                        ^sw == ^sw + ^ww(^w)
+                        ^my == ^my + ^ww(^w) * ^yw(^w)
+                    ELS
+                        ^bad == ^bad + 1
+                    END IF
+                END IF
+            ELSE IF ^ww(^w) > 0
+                ^bad == ^bad + 1
+            END IF
+        END FOR
+
+        IF ^sw > 0
+            ^my == ^my / ^sw
+        END IF
+
+        ! 参考波长像高（若参考波长失败则用加权平均兜底）
+        ^yref == ^my
+        IF ^okw(^wr) = 1
+            ^yref == ^yw(^wr)
+        END IF
+
+        ! ---- 计算相对平均偏差、相对 REF 偏移、RMS 与 Spread ----
+        ^v2 == 0
+        ^ymin == 1.0E30
+        ^ymax == -1.0E30
+        FOR ^w 1 ^nw
+            IF ^ww(^w) > 0
+                ^g == SQRTF(^nwa * ^ww(^w) / ^swa)
+                IF ^okw(^w) = 1
+                    ^d == ^yw(^w) - ^my
+                    ^LA_YM(^w) == ^d
+                    ^LA_DY(^w) == ^yw(^w) - ^yref
+                    ^LA_E(^w) == ^g * ^d
+                    ^v2 == ^v2 + ^ww(^w) * ^d * ^d
+                    IF ^yw(^w) < ^ymin
+                        ^ymin == ^yw(^w)
+                    END IF
+                    IF ^yw(^w) > ^ymax
+                        ^ymax == ^yw(^w)
+                    END IF
+                ELS
+                    ^LA_YM(^w) == ^pen
+                    ^LA_DY(^w) == ^pen
+                    ^LA_E(^w) == ^g * ^pen
+                    ^v2 == ^v2 + ^ww(^w) * ^pen * ^pen
+                END IF
+            END IF
+        END FOR
+
+        ^LA_RMS == SQRTF(^v2 / ^swa)
+        IF ^ymax >= ^ymin
+            ^LA_SP == ^ymax - ^ymin
+        ELS
+            ^LA_SP == ^pen
+        END IF
+        ^LA_AX == 0
+        ^LA_BAD == ^bad
+
+        ^res == ^LA_RMS
+        IF (^wsel >= 1) AND (^wsel <= ^nw)
+            ^res == ^LA_DY(^wsel)
+        END IF
+        IF ^wsel <= -1
+            ^res == 0
+            IF -^wsel <= ^nw
+                ^res == ^LA_E(-^wsel)
+            END IF
+        END IF
+    END IF
+END FCT ^res
+
+! ============================================================================
+! @LATCA(zm)   一次算完 ^LA_FLD(1..^LA_NF) 里的所有视场，结果放进全局数组：
+!     ^LA_D(i, w)   第 i 个视场、第 w 个波长的逐项加权偏差 ^LA_E(w) [mm]
+!     ^LA_R(i)      第 i 个视场的 RMS 离散 [mm]
+!     ^LA_S(i)      第 i 个视场的总色散跨度 max - min [mm]
+!     ^LA_FAX(i)    1 = 第 i 个视场为轴上视场（不加约束）
+!   返回所有非轴上视场 RMS 离散的均方根 [mm]。
+!   逐项软约束套路与 @SPHCHRA 相同：@LATRUN == @LATCA(^LA_ZM); DSP @LATRUN 排在最前，
+!   其余 @LATC_F<f>_W<w> == ^LA_D(i, w) 只读数组。
+! ============================================================================
+FCT @LATCA(NUM ^zm)
+    GBL NUM ^LA_NF ^LA_FLD(12) ^LA_D(12,12) ^LA_R(12) ^LA_S(12) ^LA_FAX(12)
+    GBL NUM ^LA_E(12) ^LA_SP ^LA_AX
+    NUM ^i ^w ^nw ^nf ^v ^a ^n ^res
+
+    ^nf == ^LA_NF
+    IF ^nf > 12
+        ^nf == 12
+    END IF
+    ^nw == (NUM W)
+    IF ^nw > 12
+        ^nw == 12
+    END IF
+    ^a == 0
+    ^n == 0
+    FOR ^i 1 ^nf
+        ^v == @LATC(^LA_FLD(^i), ^zm, 0)
+        ^LA_R(^i) == ^v
+        ^LA_S(^i) == ^LA_SP
+        ^LA_FAX(^i) == ^LA_AX
+        FOR ^w 1 ^nw
+            ^LA_D(^i,^w) == ^LA_E(^w)
+        END FOR
+        IF ^LA_AX = 0
+            ^a == ^a + ^v * ^v
+            ^n == ^n + 1
+        END IF
+    END FOR
+    ^res == 0
+    IF ^n > 0
+        ^res == SQRTF(^a / ^n)
+    END IF
+END FCT ^res

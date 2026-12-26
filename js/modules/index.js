@@ -4,11 +4,13 @@ import lens from './lens.js';
 import comp from './comp.js';
 import aut_control from './aut_control.js';
 import tor from './tor.js';
+import latcolor from './latcolor.js';
 import desens_common from './desens_common.js';
 import constraints from './constraints.js';
 import cra from './cra.js';
 import ray_axis from './ray_axis.js';
 import sphchr from './sphchr.js';
+import latcopt from './latcopt.js';
 import rdy_bounds from './rdy_bounds.js';
 import aspheres from './aspheres.js';
 import sna_cap from './sna_cap.js';
@@ -26,11 +28,13 @@ export const MODULES = [
   comp,
   aut_control,
   tor,
+  latcolor,
   desens_common,
   constraints,
   cra,
   ray_axis,
   sphchr,
+  latcopt,
   rdy_bounds,
   aspheres,
   sna_cap,

@@ -1,0 +1,1360 @@
+! ============================================================================
+! LATCOLOR_ALL.SEQ  -  All-Wavelength Lateral Color Analysis (Pure Macro-PLUS)
+! ============================================================================
+! Open-source pure Macro-PLUS reimplementation & enhancement (zero DLL).
+! Compatible with CODE V 2026 and CODE V 11.5 (no 2026-only syntax).
+!
+! Features:
+!   - All active (nonzero WTW) wavelengths vs. REF on fixed image surface.
+!   - 6 single modes (100% parity with original v2.1 definitions):
+!       CHIEF      : resident aiming, resident apertures
+!       EPD_CENTER : stop center RRA (0,0), resident apertures
+!       FLUX       : frozen original field envelope + stop bundle midpoint
+!       CRA        : frozen original field envelope + vignetted ENP midpoint
+!       PSF        : resident aiming + full-grid PSF centroid Y
+!       PSF_CRA    : frozen original field envelope + ENP midpoint + PSF centroid
+!     (Legacy aliases accepted: ENP_FLUX -> CRA, APETURE_NEW -> EPD_CENTER.)
+!   - 3 multi-mode comparison presets (run on identical restored lens copy):
+!       CMP_RAY    : CHIEF + FLUX + CRA
+!       CMP_PSF    : CHIEF + PSF  + PSF_CRA
+!       CMP_ALL    : CHIEF + CRA  + PSF_CRA  (diagnoses chromatic coma shift)
+!   - Multi-zoom batch: Zoom = 0 scans Z1..(NUM Z) and prints a summary table.
+!   - Diffraction & sensor benchmarks (optional GBL controls; consumed on run):
+!       ^LC_CFG  = 1 to enable caller settings below (0 = standalone defaults)
+!       ^LC_AIRY = 0 off | 1 axial Airy 1.22*lam*|FNO| (default) | 2 per-field Y
+!       ^LC_PIX  = pixel pitch in um (0 = off)
+!       ^LC_PLOT = 1 draw UCH chart (default) | 0 text/CSV only
+!   - Full transactional lens recovery (SAV -> RES/RFN/PUR/DEL on exit/error).
+! ============================================================================
+! ARG0 "All active wavelengths lateral color vs REF; pure Macro-PLUS (no DLL)."
+! ARG0 "Zoom=0 runs all zooms. Single: CHIEF/EPD_CENTER/FLUX/CRA/PSF/PSF_CRA."
+! ARG0 "Compare 3 modes: CMP_RAY, CMP_PSF, CMP_ALL."
+! ARG1 NAME "Zoom (0=all, 1..N)"
+! ARG1 TYPE INT
+! ARG1 DEFAULT 1
+! ARG1 HELP "0 = all zoom positions; 1..NUM Z = single zoom position."
+! ARG2 NAME "Field samples"
+! ARG2 TYPE INT
+! ARG2 DEFAULT 51
+! ARG2 HELP "Total samples, including axis and edge: 2 to 201."
+! ARG3 NAME "Data output"
+! ARG3 TYPE STR
+! ARG3 CHOICE "YES" "NO" "CSV" "BOTH" "RAW"
+! ARG3 DEFAULT "YES"
+! ARG3 HELP "YES=table; NO=summary; CSV=file; BOTH=table+CSV; RAW=data."
+! ARG4 NAME "LC half range (um)"
+! ARG4 TYPE NUM
+! ARG4 DEFAULT 5
+! ARG4 HELP "Horizontal +/- range in um. Enter 0 for automatic scaling."
+! ARG5 NAME "Calculation mode"
+! ARG5 TYPE STR
+! ARG5 CHOICE "CHIEF" "EPD_CENTER" "CRA" "FLUX" "PSF" "PSF_CRA" "CMP_RAY" "CMP_PSF" "CMP_ALL"
+! ARG5 DEFAULT "CHIEF"
+! ARG5 HELP "PSF uses centroids; CMP_* compares 3 modes on the same lens."
+! ARG6 NAME "Max field fraction"
+! ARG6 TYPE NUM
+! ARG6 DEFAULT 1
+! ARG6 HELP "Scan fraction (0,1]; 1=full field, 0.9=90% of maximum."
+! ARG7 NAME "PSF grid (TGR)"
+! ARG7 TYPE INT
+! ARG7 DEFAULT 1024
+! ARG7 HELP "PSF only: power of 2, 64-4096. Default 1024."
+! ARG8 NAME "Pupil rays (NRD)"
+! ARG8 TYPE INT
+! ARG8 DEFAULT 512
+! ARG8 HELP "PSF only: NRD < TGR; use 0 when specifying GRI."
+! ARG9 NAME "PSF step (um)"
+! ARG9 TYPE NUM
+! ARG9 DEFAULT 0
+! ARG9 HELP "PSF only: step in um; 0 uses NRD. Set NRD=0 to use GRI."
+
+! ---- Declarations (must precede all executable statements) ----
+GBL NUM ^LC_CFG ^LC_AIRY ^LC_PIX ^LC_PLOT ^LCV_SEQ ^LCV_U
+
+LCL NUM ^z_in ^nsamp ^scale_in ^max_frac ^tgr ^nrd ^gri_um ^gri_lu
+LCL NUM ^airy_mode ^pix_um ^do_plot
+LCL NUM ^out_orig ^nz_orig ^nf_orig ^nw_orig ^pid
+LCL NUM ^dim_to_mm ^fld_code
+LCL NUM ^want_tbl ^want_csv ^want_raw ^csv_open
+LCL NUM ^nmodes ^is_cmp ^need_psf ^mi ^z_start ^z_end ^z_orig ^z_cnt
+LCL NUM ^z_work ^f_max_orig ^f_work ^zpr_max ^zpr_work ^w_ref ^ref_idx
+LCL NUM ^nw_act ^w_num(21) ^wl_nm(21)
+LCL NUM ^is_inf ^thi0 ^y_max_val ^x_chk ^y_chk ^zpr_chk
+LCL NUM ^is_psf ^is_cra ^reaim_stop ^freeze_env
+LCL NUM ^i ^j ^k ^wi ^si ^f ^ok ^s_mid ^s_sto ^err_flag ^saved_rec
+LCL NUM ^vuy ^vly ^vux ^vlx ^enp_val ^neg_enp ^x_mid ^y_mid
+LCL NUM ^r(4) ^b(18) ^v(10) ^ref_y ^y_cur ^dval ^neg_val
+LCL NUM ^frac(201) ^fld_in(201) ^img_y(201) ^obj_ang(201) ^obj_h(201)
+LCL NUM ^dy(21,201) ^airy_f(201) ^airy0_um ^fno_ax ^n_img ^m2 ^m3 ^na_y
+LCL NUM ^max_abs_dy ^max_abs_s ^max_abs_w ^max_abs_f
+LCL NUM ^max_spd ^spd_f ^spd_w1 ^spd_w2
+LCL NUM ^f_min ^f_max ^f_w1 ^f_w2 ^f_pk ^f_spd
+LCL NUM ^cmp_spd(3,201) ^cmp_pk(3,201) ^cmp_imgy(3,201) ^cmp_airy(201)
+LCL NUM ^cmp_maxabs(3) ^cmp_maxabs_s(3) ^cmp_maxabs_y(3) ^cmp_maxabs_fr(3) ^cmp_maxabs_wl(3)
+LCL NUM ^cmp_maxspd(3) ^cmp_maxspd_y(3) ^cmp_maxspd_fr(3) ^cmp_maxspd_w1(3) ^cmp_maxspd_w2(3)
+LCL NUM ^cmp_peak_airy(3)
+LCL NUM ^mz_z(50) ^mz_maxabs(50) ^mz_maxspd(50) ^mz_imgy(50) ^mz_airy(50)
+LCL NUM ^blk_s ^blk_e ^blk_n ^cidx ^xma ^xmi ^ref_hi ^ymin_p ^ymax_p ^y_set
+LCL NUM ^airy_pk ^r_a1 ^r_a2 ^r_p1 ^r_p2 ^diff_32 ^max_diff_32 ^max_diff_y ^max_diff_fr
+
+LCL STR ^out_str ^mode_in ^cur_mode ^m_list(3) ^m_aim(3) ^m_ape(3)
+LCL STR ^typ_fld ^dim_str ^orig_file ^dat_str ^tim_str ^ts_str ^rec_file ^csv_file
+LCL STR ^aim_str ^ape_str ^err_msg ^cmd ^tit_z ^plot_tit ^sep ^hdr ^lbl ^s_tmp
+LCL STR ^w_lbl(21) ^col_tbl(8) ^ref_tag ^obj_str ^cmp_c(3)
+
+VER N
+RFD 1 51 "YES" 5 "CHIEF" 1 1024 512 0
+
+! ---- Read inputs ----
+^z_in     == #1
+^nsamp    == #2
+^out_str  == TRUNC(UPCASE(RFSTR(3)))
+^scale_in == #4
+^mode_in  == TRUNC(UPCASE(RFSTR(5)))
+^max_frac == #6
+^tgr      == #7
+^nrd      == #8
+^gri_um   == #9
+
+! ---- Read optional global benchmark/plot config, then clear sentinel ----
+IF ^LC_CFG = 1
+   ^airy_mode == ^LC_AIRY
+   ^pix_um    == ^LC_PIX
+   ^do_plot   == ^LC_PLOT
+   ^LC_CFG    == 0
+   ^LC_AIRY   == 0
+   ^LC_PIX    == 0
+   ^LC_PLOT   == 0
+ELS
+   ^airy_mode == 1
+   ^pix_um    == 0
+   ^do_plot   == 1
+END IF
+IF ^airy_mode < 0 OR ^airy_mode > 2
+   ^airy_mode == 1
+END IF
+IF ^pix_um < 0
+   ^pix_um == 0
+END IF
+IF ^do_plot <> 0
+   ^do_plot == 1
+END IF
+
+! ---- Query resident lens context ----
+^typ_fld   == TRUNC(UPCASE((TYP FLD)))
+^dim_str   == TRUNC(UPCASE((DIM)))
+^nz_orig   == (NUM Z)
+^nf_orig   == (NUM F)
+^nw_orig   == (NUM W)
+^out_orig  == (OUT)
+^pid       == (PID)
+^orig_file == (FIL)
+^dat_str   == TRUNC((DAT))
+^tim_str   == TRUNC((TIM PRE))
+
+^sep == "----------------------------------------------------------------------------------------------------------"
+^col_tbl(1) == "RED"
+^col_tbl(2) == "YEL"
+^col_tbl(3) == "GRE"
+^col_tbl(4) == "BLU"
+^col_tbl(5) == "MAG"
+^col_tbl(6) == "CYA"
+^col_tbl(7) == "FOR"
+^col_tbl(8) == "RUS"
+^cmp_c(1)   == "BLU"
+^cmp_c(2)   == "GRE"
+^cmp_c(3)   == "RED"
+
+! ---- Validate inputs (before touching resident lens) ----
+^err_flag == 0
+^err_msg  == ""
+
+IF ^z_in < 0 OR ^z_in > ^nz_orig OR ^z_in <> ROUNDF(^z_in)
+   ^err_flag == 1
+   ^err_msg  == "Zoom must be 0 (all) or an integer from 1 to NUM Z."
+END IF
+
+IF ^err_flag = 0
+   IF ^nsamp < 2 OR ^nsamp > 201 OR ^nsamp <> ROUNDF(^nsamp)
+      ^err_flag == 1
+      ^err_msg  == "Field samples must be an integer from 2 to 201."
+   END IF
+END IF
+
+! Output mode flags
+^want_tbl == 0
+^want_csv == 0
+^want_raw == 0
+IF ^err_flag = 0
+   IF ^out_str = "YES" OR ^out_str = "Y"
+      ^want_tbl == 1
+   ELSE IF ^out_str = "BOTH"
+      ^want_tbl == 1
+      ^want_csv == 1
+   ELSE IF ^out_str = "CSV"
+      ^want_csv == 1
+   ELSE IF ^out_str = "RAW"
+      ^want_raw == 1
+   ELSE IF ^out_str = "NO" OR ^out_str = "N"
+      ! summary only
+   ELS
+      ^err_flag == 1
+      ^err_msg  == "Output must be YES, NO, CSV, BOTH or RAW."
+   END IF
+END IF
+
+! Mode aliases & expansion
+IF ^mode_in = "ENP_FLUX"
+   ^mode_in == "CRA"
+END IF
+IF ^mode_in = "APETURE_NEW"
+   ^mode_in == "EPD_CENTER"
+END IF
+
+^nmodes   == 0
+^is_cmp   == 0
+^need_psf == 0
+IF ^err_flag = 0
+   IF ^mode_in = "CHIEF" OR ^mode_in = "EPD_CENTER" OR ^mode_in = "FLUX" OR ^mode_in = "CRA"
+      ^nmodes    == 1
+      ^m_list(1) == ^mode_in
+   ELSE IF ^mode_in = "PSF" OR ^mode_in = "PSF_CRA"
+      ^nmodes    == 1
+      ^m_list(1) == ^mode_in
+      ^need_psf  == 1
+   ELSE IF ^mode_in = "CMP_RAY"
+      ^nmodes    == 3
+      ^is_cmp    == 1
+      ^m_list(1) == "CHIEF"
+      ^m_list(2) == "FLUX"
+      ^m_list(3) == "CRA"
+   ELSE IF ^mode_in = "CMP_PSF"
+      ^nmodes    == 3
+      ^is_cmp    == 1
+      ^need_psf  == 1
+      ^m_list(1) == "CHIEF"
+      ^m_list(2) == "PSF"
+      ^m_list(3) == "PSF_CRA"
+   ELSE IF ^mode_in = "CMP_ALL"
+      ^nmodes    == 3
+      ^is_cmp    == 1
+      ^need_psf  == 1
+      ^m_list(1) == "CHIEF"
+      ^m_list(2) == "CRA"
+      ^m_list(3) == "PSF_CRA"
+   ELS
+      ^err_flag == 1
+      ^err_msg  == "Mode must be CHIEF, EPD_CENTER, CRA, FLUX, PSF, PSF_CRA, CMP_RAY, CMP_PSF or CMP_ALL."
+   END IF
+END IF
+
+IF ^err_flag = 0
+   IF ^scale_in < 0 OR ^max_frac <= 0 OR ^max_frac > 1
+      ^err_flag == 1
+      ^err_msg  == "Scale must be nonnegative; maximum field fraction must be in (0,1]."
+   END IF
+END IF
+
+IF ^err_flag = 0 AND ^need_psf = 1
+   IF ^tgr <> 64 AND ^tgr <> 128 AND ^tgr <> 256 AND ^tgr <> 512 AND ^tgr <> 1024 AND ^tgr <> 2048 AND ^tgr <> 4096
+      ^err_flag == 1
+      ^err_msg  == "PSF TGR must be a power of 2 from 64 to 4096."
+   END IF
+   IF ^err_flag = 0
+      IF ^nrd < 0 OR ^nrd >= ^tgr OR ^nrd <> ROUNDF(^nrd) OR ^gri_um < 0
+         ^err_flag == 1
+         ^err_msg  == "PSF NRD must be an integer in [0,TGR); GRI must be nonnegative."
+      END IF
+   END IF
+   IF ^err_flag = 0 AND ^nrd > 0 AND ^gri_um > 0
+      ^err_flag == 1
+      ^err_msg  == "Specify NRD or GRI, not both. Set NRD=0 to use GRI."
+   END IF
+END IF
+
+! Field type code
+^fld_code == 0
+IF ^err_flag = 0
+   IF ^typ_fld = "ANG"
+      ^fld_code == 1
+   ELSE IF ^typ_fld = "OBJ"
+      ^fld_code == 2
+   ELSE IF ^typ_fld = "IMG"
+      ^fld_code == 3
+   ELSE IF ^typ_fld = "RIH"
+      ^fld_code == 4
+   ELS
+      ^err_flag == 1
+      ^err_msg  == "Supported field types are ANG, OBJ, IMG and RIH."
+   END IF
+END IF
+
+! Dimension scale to mm
+^dim_to_mm == 1.0
+IF LENSTR(^dim_str) > 0
+   IF SUBSTR(^dim_str,1,1) = "C"
+      ^dim_to_mm == 10.0
+   ELSE IF SUBSTR(^dim_str,1,1) = "I"
+      ^dim_to_mm == 25.4
+   END IF
+END IF
+^gri_lu == ^gri_um / (1000.0 * ^dim_to_mm)
+
+IF ^err_flag <> 0
+   WRI CONCAT("LATCOLOR_ALL: ", ^err_msg)
+   VER Y
+   RTN
+END IF
+
+! ---- Build timestamp & filenames ----
+^LCV_SEQ == ^LCV_SEQ + 1
+^ts_str  == CONCAT(^dat_str, "_")
+^ts_str  == CONCAT(^ts_str, SUBSTR(^tim_str,1,2))
+^ts_str  == CONCAT(^ts_str, SUBSTR(^tim_str,4,2))
+^ts_str  == CONCAT(^ts_str, SUBSTR(^tim_str,7,2))
+^ts_str  == CONCAT(^ts_str, SUBSTR(^tim_str,10,2))
+
+^rec_file == CONCAT("LatColor_rec_", ^ts_str)
+^rec_file == CONCAT(^rec_file, "_")
+^rec_file == CONCAT(^rec_file, TRUNC(NUM_TO_STR(^pid)))
+^rec_file == CONCAT(^rec_file, "_")
+^rec_file == CONCAT(^rec_file, TRUNC(NUM_TO_STR(^LCV_SEQ)))
+^rec_file == CONCAT(^rec_file, ".len")
+
+^csv_file == CONCAT("LateralColor_", ^mode_in)
+^csv_file == CONCAT(^csv_file, "_")
+^csv_file == CONCAT(^csv_file, ^ts_str)
+^csv_file == CONCAT(^csv_file, ".csv")
+
+! Zoom loop bounds
+IF ^z_in = 0
+   ^z_start == 1
+   ^z_end   == ^nz_orig
+ELS
+   ^z_start == ^z_in
+   ^z_end   == ^z_in
+END IF
+
+^csv_open == 0
+^z_cnt    == 0
+
+! ============================================================================
+! MAIN ZOOM LOOP
+! ============================================================================
+FOR ^z_orig ^z_start ^z_end
+   ^err_flag  == 0
+   ^err_msg   == ""
+   ^saved_rec == 0
+
+   ! 1. Check focal system & collect zoom metadata
+   IF (AFC Z^z_orig) <> 0
+      ^err_flag == 1
+      ^err_msg  == "Use a focal system; afocal angular color is not supported."
+   END IF
+
+   ^w_ref  == (REF Z^z_orig)
+   ^thi0   == (THI S0 Z^z_orig)
+   ^is_inf == 0
+   IF ABSF(^thi0) >= 1.0E8
+      ^is_inf == 1
+   END IF
+   ^tit_z  == (TIT Z^z_orig)
+
+   ! Collect active wavelengths (nonzero WTW)
+   ^nw_act  == 0
+   ^ref_idx == 0
+   IF ^err_flag = 0
+      FOR ^wi 1 ^nw_orig
+         IF (WTW W^wi Z^z_orig) <> 0
+            ^nw_act == ^nw_act + 1
+            IF ^nw_act <= 21
+               ^w_num(^nw_act) == ^wi
+               ^wl_nm(^nw_act) == (WL W^wi)
+               ^w_lbl(^nw_act) == TRUNC(NUM_TO_STR(^wl_nm(^nw_act)))
+               IF ^wi = ^w_ref
+                  ^ref_idx == ^nw_act
+               END IF
+            END IF
+         END IF
+      END FOR
+      IF ^nw_act < 2 OR ^ref_idx = 0
+         ^err_flag == 1
+         ^err_msg  == "At least two active wavelengths and a nonzero-weight REF are required."
+      END IF
+   END IF
+
+   ! Inspect original fields: require X=0 meridional cut, find max |Y| field
+   ^y_max_val  == 0
+   ^f_max_orig == 0
+   ^zpr_max    == 0
+   IF ^err_flag = 0
+      FOR ^f 1 ^nf_orig
+         IF ^fld_code = 1
+            ^x_chk   == (XAN F^f Z^z_orig)
+            ^y_chk   == (YAN F^f Z^z_orig)
+            ^zpr_chk == (ZPR YAN F^f)
+         ELSE IF ^fld_code = 2
+            ^x_chk   == (XOB F^f Z^z_orig)
+            ^y_chk   == (YOB F^f Z^z_orig)
+            ^zpr_chk == (ZPR YOB F^f)
+         ELSE IF ^fld_code = 3
+            ^x_chk   == (XIM F^f Z^z_orig)
+            ^y_chk   == (YIM F^f Z^z_orig)
+            ^zpr_chk == (ZPR YIM F^f)
+         ELS
+            ^x_chk   == (XRI F^f Z^z_orig)
+            ^y_chk   == (YRI F^f Z^z_orig)
+            ^zpr_chk == (ZPR YRI F^f)
+         END IF
+         IF ^x_chk <> 0
+            ^err_flag == 1
+            ^err_msg  == "This macro requires X=0 fields. Use a meridional Y-field cut."
+         END IF
+         IF ABSF(^y_chk) > ABSF(^y_max_val)
+            ^y_max_val  == ^y_chk
+            ^f_max_orig == ^f
+            ^zpr_max    == ^zpr_chk
+         END IF
+      END FOR
+   END IF
+
+   IF ^err_flag = 0
+      IF ^y_max_val = 0 OR (^fld_code = 1 AND ABSF(^y_max_val) >= 90.0)
+         ^err_flag == 1
+         ^err_msg  == "Use a nonzero maximum Y field; angular fields must be below 90 degrees."
+      END IF
+   END IF
+
+   ! Axial working Airy radius (1.22 * lambda_ref_um * |working F/#|)
+   ^airy0_um == 0
+   IF ^err_flag = 0
+      ^fno_ax == ABSF((FNO Z^z_orig))
+      IF ^fno_ax > 0
+         ^airy0_um == 1.22 * (^wl_nm(^ref_idx) / 1000.0) * ^fno_ax
+      END IF
+   END IF
+
+   ! Pre-check finite-conjugate ANG restriction if any mode uses CRA
+   IF ^err_flag = 0 AND ^fld_code = 1 AND ^is_inf = 0
+      FOR ^mi 1 ^nmodes
+         IF ^m_list(^mi) = "CRA" OR ^m_list(^mi) = "PSF_CRA"
+            ^err_flag == 1
+            ^err_msg  == "Pupil midpoint aiming requires OBJ/IMG/RIH fields for finite conjugates."
+         END IF
+      END FOR
+   END IF
+
+   IF ^err_flag <> 0
+      IF ^csv_open = 1
+         CLO U^LCV_U
+         ^csv_open == 0
+      END IF
+      IF ^out_orig <> 0
+   OUT Y
+END IF
+      WRI CONCAT("LATCOLOR_ALL: ", ^err_msg)
+      DRO GBL LCV_U
+      VER Y
+      RTN
+   END IF
+
+   ! Open CSV once across all zooms / modes if requested
+   IF ^want_csv = 1 AND ^csv_open = 0
+      ^cmd == CONCAT('OPE NEW U^LCV_U "', CONCAT(^csv_file, '"'))
+      $cmd
+      WRI U^LCV_U Q"Mode,Zoom,AperturePolicy,FieldType,ObjectAtInfinity,Fraction,FieldInput_deg_or_mm,ObjectAngleY_deg,ObjectHeightY_mm_if_finite,ImageY_mm,Wavelength_nm,RefWavelength_nm,DeltaY_um,AiryRadius_um,PixelPitch_um"
+      ^csv_open == 1
+   END IF
+
+   ! Save clean recovery lens before modifying resident lens
+   OUT N
+   ^cmd == CONCAT('SAV "', CONCAT(^rec_file, '"'))
+   $cmd
+   ^saved_rec == 1
+   WRI "Recovery lens in current CODE V directory: " ^rec_file
+
+   ! ==========================================================================
+   ! MODE LOOP (1 iteration for single mode; 3 iterations for CMP_*)
+   ! ==========================================================================
+   FOR ^mi 1 ^nmodes
+      IF ^err_flag = 0
+         ^cur_mode == ^m_list(^mi)
+
+         ! Restore clean copy before each additional comparison mode
+         IF ^mi > 1
+            ^cmd == CONCAT('RES "', CONCAT(^rec_file, '"'))
+            $cmd
+            RFN ^orig_file
+         END IF
+
+         ! Decode mode policy flags (exact parity with original runtime)
+         ^is_psf     == 0
+         ^is_cra     == 0
+         ^reaim_stop == 0
+         ^freeze_env == 0
+         ^aim_str    == "RESIDENT"
+         ^ape_str    == "RESIDENT"
+
+         IF ^cur_mode = "EPD_CENTER"
+            ^reaim_stop == 1
+            ^aim_str    == "STOP_CENTER"
+         ELSE IF ^cur_mode = "FLUX"
+            ^reaim_stop == 1
+            ^freeze_env == 1
+            ^aim_str    == "STOP_BUNDLE_MIDPOINT"
+            ^ape_str    == "FROZEN_ORIGINAL_FIELD_ENVELOPE"
+         ELSE IF ^cur_mode = "CRA"
+            ^is_cra     == 1
+            ^reaim_stop == 1
+            ^freeze_env == 1
+            ^aim_str    == "VIGNETTED_PUPIL_MIDPOINT"
+            ^ape_str    == "FROZEN_ORIGINAL_FIELD_ENVELOPE"
+         ELSE IF ^cur_mode = "PSF"
+            ^is_psf     == 1
+         ELSE IF ^cur_mode = "PSF_CRA"
+            ^is_psf     == 1
+            ^is_cra     == 1
+            ^reaim_stop == 1
+            ^freeze_env == 1
+            ^aim_str    == "VIGNETTED_PUPIL_MIDPOINT"
+            ^ape_str    == "FROZEN_ORIGINAL_FIELD_ENVELOPE"
+         END IF
+         ^m_aim(^mi) == ^aim_str
+         ^m_ape(^mi) == ^ape_str
+
+         ! Lock fixed resident image surface
+         GLO N
+         DEL SOL SA
+         NFO 1
+         FFO 0
+         IFO 0
+
+         ^z_work   == ^z_orig
+         ^f_work   == ^f_max_orig
+         ^zpr_work == ^zpr_max
+
+         ! DEZ / freeze original field envelope / collapse fields to F1=0, F2=scan
+         IF ^reaim_stop = 1 OR ^is_psf = 1
+            IF ^nz_orig >= 2
+               DEZ ^z_orig
+               ^z_work == 1
+            END IF
+
+            IF ^freeze_env = 1
+               ! Verify 5 reference rays at each original field before SET APE
+               FOR ^f 1 ^nf_orig
+                  IF ^err_flag = 0
+                     ^vuy == (VUY F^f)
+                     ^vly == (VLY F^f)
+                     ^vux == (VUX F^f)
+                     ^vlx == (VLX F^f)
+                     FOR ^k 0 4
+                        IF ^err_flag = 0
+                           ^r(1) == 0; ^r(2) == 0; ^r(3) == 0; ^r(4) == 0
+                           IF ^k = 1
+                              ^r(2) == 1.0 - ^vuy
+                           ELSE IF ^k = 2
+                              ^r(2) == -(1.0 - ^vly)
+                           ELSE IF ^k = 3
+                              ^r(1) == 1.0 - ^vux
+                           ELSE IF ^k = 4
+                              ^r(1) == -(1.0 - ^vlx)
+                           END IF
+                           ^ok == RAYRSI(^z_work, ^w_ref, ^f, 0, ^r)
+                           IF ^ok <> 0
+                              ^err_flag == 1
+                              ^err_msg  == "Original field envelope cannot be frozen: a reference ray failed. Use CHIEF/PSF or repair the original reference bundle."
+                           END IF
+                        END IF
+                     END FOR
+                  END IF
+               END FOR
+               IF ^err_flag = 0
+                  SET APE S1..I-1
+               END IF
+            END IF
+
+            IF ^err_flag = 0
+               ! Delete all original fields except max-Y field (descending order)
+               FOR ^k 1 ^nf_orig
+                  ^f == ^nf_orig - ^k + 1
+                  IF ^f <> ^f_max_orig
+                     DEL F^f
+                  END IF
+               END FOR
+               INS F1
+               IF ^fld_code = 1
+                  XAN F1 0; XAN F2 0; YAN F1 0
+               ELSE IF ^fld_code = 2
+                  XOB F1 0; XOB F2 0; YOB F1 0
+               ELSE IF ^fld_code = 3
+                  XIM F1 0; XIM F2 0; YIM F1 0
+               ELS
+                  XRI F1 0; XRI F2 0; YRI F1 0
+               END IF
+               ^f_work   == 2
+               ^zpr_work == 0
+
+               IF ^reaim_stop = 1
+                  RRA FA R1 WA SS 0 0
+                  DEL RRA FA
+                  RRA FA R1 WA SS 0 0
+               END IF
+            END IF
+         END IF
+
+         ! ---- Sample fields 1..^nsamp ----
+         ^max_abs_dy == 0
+         ^max_abs_s  == 0
+         ^max_abs_w  == ^ref_idx
+         ^max_abs_f  == 1
+         ^max_spd    == 0
+         ^spd_f      == 1
+         ^spd_w1     == ^ref_idx
+         ^spd_w2     == ^ref_idx
+
+         FOR ^si 1 ^nsamp
+            IF ^err_flag = 0
+               ^frac(^si) == (^si - 1) * ^max_frac / (^nsamp - 1)
+               ^y_set     == ^frac(^si) * ^y_max_val
+               IF ^fld_code = 1
+                  ^fld_in(^si) == ^y_set
+               ELS
+                  ^fld_in(^si) == ^y_set * ^dim_to_mm
+               END IF
+
+               ! Set sampled Y field
+               IF ^fld_code = 1
+                  IF ^zpr_work <> 0
+                     YAN F^f_work Z^z_work ^y_set
+                  ELS
+                     YAN F^f_work ^y_set
+                  END IF
+               ELSE IF ^fld_code = 2
+                  IF ^zpr_work <> 0
+                     YOB F^f_work Z^z_work ^y_set
+                  ELS
+                     YOB F^f_work ^y_set
+                  END IF
+               ELSE IF ^fld_code = 3
+                  IF ^zpr_work <> 0
+                     YIM F^f_work Z^z_work ^y_set
+                  ELS
+                     YIM F^f_work ^y_set
+                  END IF
+               ELS
+                  IF ^zpr_work <> 0
+                     YRI F^f_work Z^z_work ^y_set
+                  ELS
+                     YRI F^f_work ^y_set
+                  END IF
+               END IF
+
+               ! Reset chief aiming to stop center & update vignetting
+               IF ^reaim_stop = 1
+                  RRA F^f_work R1 WA SS 0 0
+               END IF
+               IF ^is_psf = 1 OR ^reaim_stop = 1
+                  OUT N
+                  IN CV_MACRO:setvig
+                  VER N
+               END IF
+
+               ! CRA / PSF_CRA: move temporary dummy S1 to entrance pupil plane
+               IF ^is_cra = 1
+                  INS S1 0 0
+                  ^enp_val == (ENP F^f_work Z^z_work)
+                  ^neg_enp == -^enp_val
+                  TIN S0 ^enp_val
+                  THI S1 ^neg_enp
+                  GO
+                  IN CV_MACRO:setvig
+                  VER N
+               END IF
+
+               ! FLUX / CRA / PSF_CRA: re-aim chief ray to midpoint of vignetted bundle
+               IF ^freeze_env = 1
+                  IF ^is_cra = 1
+                     ^s_mid == 1
+                  ELS
+                     ^s_mid == (STO Z^z_work)
+                  END IF
+                  ^x_mid == 0.5 * ((X S^s_mid F^f_work R4 W^w_ref Z^z_work) + (X S^s_mid F^f_work R5 W^w_ref Z^z_work))
+                  ^y_mid == 0.5 * ((Y S^s_mid F^f_work R2 W^w_ref Z^z_work) + (Y S^s_mid F^f_work R3 W^w_ref Z^z_work))
+
+                  IF ^is_cra = 1
+                     ^r(1) == ^x_mid; ^r(2) == ^y_mid; ^r(3) == 0; ^r(4) == 0
+                     ^ok == RAYRSI(^z_work, ^w_ref, ^f_work, 1, ^r)
+                     IF ^ok <> 0
+                        ^err_flag == 1
+                        ^err_msg  == "The vignetted pupil midpoint ray failed."
+                     ELS
+                        ^s_sto == (STO Z^z_work)
+                        ^x_mid == (X S^s_sto)
+                        ^y_mid == (Y S^s_sto)
+                        TIN S0 ^neg_enp
+                        THI S1 0
+                        DEL S1
+                     END IF
+                  END IF
+
+                  IF ^err_flag = 0
+                     RRA F^f_work R1 WA SS ^x_mid ^y_mid
+                     IN CV_MACRO:setvig
+                     VER N
+                  END IF
+               END IF
+
+               ! Trace reference chief ray -> ImageY_mm & geometric ref_y
+               IF ^err_flag = 0
+                  ^r(1) == 0; ^r(2) == 0; ^r(3) == 0; ^r(4) == 0
+                  ^ok == RAYRSI(^z_work, ^w_ref, ^f_work, 0, ^r)
+                  IF ^ok <> 0
+                     ^err_flag == 1
+                     ^err_msg  == "Reference chief ray failed at a sampled field."
+                  ELS
+                     ^ref_y        == (Y SI)
+                     ^img_y(^si)   == ^ref_y * ^dim_to_mm
+                     ^obj_ang(^si) == (YAN F^f_work Z^z_work)
+                     IF ^is_inf = 0
+                        ^obj_h(^si) == (YOB F^f_work Z^z_work) * ^dim_to_mm
+                     ELS
+                        ^obj_h(^si) == 0
+                     END IF
+                  END IF
+               END IF
+
+               ! Compute Airy radius benchmark at this field
+               IF ^err_flag = 0
+                  IF ^airy_mode = 0
+                     ^airy_f(^si) == 0
+                  ELSE IF ^airy_mode = 1
+                     ^airy_f(^si) == ^airy0_um
+                  ELS
+                     ^n_img == (IND SI-1 W^w_ref Z^z_work)
+                     IF ^n_img <= 0
+                        ^n_img == 1.0
+                     END IF
+                     IF ^reaim_stop = 1 OR ^is_psf = 1
+                        ^m2 == (M SI F^f_work R2 W^w_ref Z^z_work) / ^n_img
+                        ^m3 == (M SI F^f_work R3 W^w_ref Z^z_work) / ^n_img
+                     ELS
+                        ! CHIEF does not run setvig; trace unvignetted +/-1 pupil rays for tangential NA
+                        ^r(1) == 0; ^r(2) == 1; ^r(3) == 0; ^r(4) == 0
+                        ^ok == RAYRSI(^z_work, ^w_ref, ^f_work, 0, ^r)
+                        IF ^ok = 0
+                           ^m2 == (M SI) / ^n_img
+                        ELS
+                           ^m2 == (M SI F^f_work R2 W^w_ref Z^z_work) / ^n_img
+                        END IF
+                        ^r(1) == 0; ^r(2) == -1; ^r(3) == 0; ^r(4) == 0
+                        ^ok == RAYRSI(^z_work, ^w_ref, ^f_work, 0, ^r)
+                        IF ^ok = 0
+                           ^m3 == (M SI) / ^n_img
+                        ELS
+                           ^m3 == (M SI F^f_work R3 W^w_ref Z^z_work) / ^n_img
+                        END IF
+                        ^r(1) == 0; ^r(2) == 0; ^r(3) == 0; ^r(4) == 0
+                     END IF
+                     IF ^m2 > 0.999999
+                        ^m2 == 0.999999
+                     END IF
+                     IF ^m2 < -0.999999
+                        ^m2 == -0.999999
+                     END IF
+                     IF ^m3 > 0.999999
+                        ^m3 == 0.999999
+                     END IF
+                     IF ^m3 < -0.999999
+                        ^m3 == -0.999999
+                     END IF
+                     ^na_y == ^n_img * SINF(ABSF(ASINF(^m3) - ASINF(^m2)) * 0.5)
+                     IF ^na_y > 1.0E-6
+                        ^airy_f(^si) == 0.61 * (^wl_nm(^ref_idx) / 1000.0) / ^na_y
+                     ELS
+                        ^airy_f(^si) == ^airy0_um
+                     END IF
+                  END IF
+               END IF
+
+               ! PSF reference centroid (overwrites ^ref_y; keeps chief-ray ^img_y)
+               IF ^err_flag = 0 AND ^is_psf = 1
+                  OUT Y
+                  ^ok == PSF_1FLD(^z_work, ^f_work, ^w_ref, 1, ^tgr, 0, ^nrd, ^gri_lu, 0, 1, 0, -1, 0, ^b)
+                  OUT N
+                  IF ^ok <> 0
+                     ^err_flag == 1
+                     ^err_msg  == "PSF failed at the reference wavelength."
+                  ELS
+                     ^ref_y == ^b(11)
+                  END IF
+               END IF
+
+               ! Evaluate all active wavelengths vs REF
+               IF ^err_flag = 0
+                  ^f_min == 0
+                  ^f_max == 0
+                  ^f_w1  == ^ref_idx
+                  ^f_w2  == ^ref_idx
+                  ^f_pk  == 0
+
+                  FOR ^wi 1 ^nw_act
+                     IF ^err_flag = 0
+                        IF ^wi = ^ref_idx
+                           ^dy(^wi, ^si) == 0
+                        ELS
+                           IF ^is_psf = 1
+                              OUT Y
+                              ^ok == PSF_1FLD(^z_work, ^f_work, ^w_num(^wi), 1, ^tgr, 0, ^nrd, ^gri_lu, 0, 1, 0, -1, 0, ^b)
+                              OUT N
+                              IF ^ok <> 0
+                                 ^err_flag == 1
+                                 ^err_msg  == "PSF failed at a sampled wavelength/field."
+                              ELS
+                                 ^y_cur == ^b(11)
+                              END IF
+                           ELS
+                              ^ok == RAYRSI(^z_work, ^w_num(^wi), ^f_work, 0, ^r)
+                              IF ^ok <> 0
+                                 ^err_flag == 1
+                                 ^err_msg  == "Chief ray failed at a sampled wavelength/field."
+                              ELS
+                                 ^y_cur == (Y SI)
+                              END IF
+                           END IF
+
+                           IF ^err_flag = 0
+                              ^dval         == (^y_cur - ^ref_y) * 1000.0 * ^dim_to_mm
+                              ^dy(^wi, ^si) == ^dval
+                              IF ABSF(^dval) > ABSF(^max_abs_s)
+                                 ^max_abs_s  == ^dval
+                                 ^max_abs_dy == ABSF(^dval)
+                                 ^max_abs_f  == ^si
+                                 ^max_abs_w  == ^wi
+                              END IF
+                              IF ABSF(^dval) > ABSF(^f_pk)
+                                 ^f_pk == ^dval
+                              END IF
+                              IF ^dval < ^f_min
+                                 ^f_min == ^dval
+                                 ^f_w1  == ^wi
+                              END IF
+                              IF ^dval > ^f_max
+                                 ^f_max == ^dval
+                                 ^f_w2  == ^wi
+                              END IF
+                           END IF
+                        END IF
+                     END IF
+                  END FOR
+
+                  IF ^err_flag = 0
+                     ^f_spd == ^f_max - ^f_min
+                     IF ^f_spd > ^max_spd
+                        ^max_spd == ^f_spd
+                        ^spd_f   == ^si
+                        ^spd_w1  == ^f_w1
+                        ^spd_w2  == ^f_w2
+                     END IF
+                     ^cmp_spd(^mi, ^si)  == ^f_spd
+                     ^cmp_pk(^mi, ^si)   == ^f_pk
+                     ^cmp_imgy(^mi, ^si) == ^img_y(^si)
+                     IF ^mi = ^nmodes
+                        ^cmp_airy(^si) == ^airy_f(^si)
+                     END IF
+                  END IF
+               END IF
+            END IF
+         END FOR
+
+         ! Record per-mode summary stats & write CSV rows immediately while ^dy is hot
+         IF ^err_flag = 0
+            ^cmp_maxabs(^mi)    == ^max_abs_dy
+            ^cmp_maxabs_s(^mi)  == ^max_abs_s
+            ^cmp_maxabs_y(^mi)  == ^img_y(^max_abs_f)
+            ^cmp_maxabs_fr(^mi) == ^frac(^max_abs_f)
+            ^cmp_maxabs_wl(^mi) == ^wl_nm(^max_abs_w)
+            ^cmp_maxspd(^mi)    == ^max_spd
+            ^cmp_maxspd_y(^mi)  == ^img_y(^spd_f)
+            ^cmp_maxspd_fr(^mi) == ^frac(^spd_f)
+            ^cmp_maxspd_w1(^mi) == ^wl_nm(^spd_w1)
+            ^cmp_maxspd_w2(^mi) == ^wl_nm(^spd_w2)
+            ^cmp_peak_airy(^mi) == ^airy_f(^spd_f)
+
+            IF ^csv_open = 1
+               FOR ^si 1 ^nsamp
+                  FOR ^wi 1 ^nw_act
+                     ^v(1)  == ^frac(^si)
+                     ^v(2)  == ^fld_in(^si)
+                     ^v(3)  == ^obj_ang(^si)
+                     ^v(4)  == ^obj_h(^si)
+                     ^v(5)  == ^img_y(^si)
+                     ^v(6)  == ^wl_nm(^wi)
+                     ^v(7)  == ^wl_nm(^ref_idx)
+                     ^v(8)  == ^dy(^wi, ^si)
+                     ^v(9)  == ^airy_f(^si)
+                     ^v(10) == ^pix_um
+                     ^cmd == CONCAT('WRI U^LCV_U Q"', ^cur_mode)
+                     ^cmd == CONCAT(^cmd, ",")
+                     ^cmd == CONCAT(^cmd, TRUNC(NUM_TO_STR(^z_orig)))
+                     ^cmd == CONCAT(^cmd, ",")
+                     ^cmd == CONCAT(^cmd, ^ape_str)
+                     ^cmd == CONCAT(^cmd, ",")
+                     ^cmd == CONCAT(^cmd, ^typ_fld)
+                     ^cmd == CONCAT(^cmd, ",")
+                     ^cmd == CONCAT(^cmd, TRUNC(NUM_TO_STR(^is_inf)))
+                     ^cmd == CONCAT(^cmd, ",'1d.8d','7d.8d','7d.8d','7d.8d','7d.8d','4d.4d','4d.4d','7d.8d','5d.6d','5d.4d'")
+                     ^cmd == CONCAT(^cmd, '" ^v(1) ^v(2) ^v(3) ^v(4) ^v(5) ^v(6) ^v(7) ^v(8) ^v(9) ^v(10)')
+                     $cmd
+                  END FOR
+               END FOR
+            END IF
+
+            IF ^want_raw = 1 AND ^is_cmp = 1
+               IF ^out_orig <> 0
+   OUT Y
+END IF
+               WRI CONCAT("DATA_MODE: ", ^cur_mode)
+               FOR ^si 1 ^nsamp
+                  FOR ^wi 1 ^nw_act
+                     WRI Q"DATA '1d.8d','7d.8d','4d.4d','7d.8d'" ^frac(^si) ^img_y(^si) ^wl_nm(^wi) ^dy(^wi,^si)
+                  END FOR
+               END FOR
+               OUT N
+            END IF
+         END IF
+      END IF
+   END FOR
+
+   ! ==========================================================================
+   ! ALWAYS RESTORE RESIDENT LENS & DELETE RECOVERY FILE
+   ! ==========================================================================
+   IF ^saved_rec = 1
+      ^cmd == CONCAT('RES "', CONCAT(^rec_file, '"'))
+      $cmd
+      RFN ^orig_file
+      LIB
+      ^cmd == CONCAT('PUR "', CONCAT(^rec_file, '"'))
+      $cmd
+      ^cmd == CONCAT('DEL "', CONCAT(^rec_file, '"'))
+      $cmd
+      GO
+   END IF
+   IF ^out_orig <> 0
+   OUT Y
+END IF
+
+   IF ^err_flag <> 0
+      IF ^csv_open = 1
+         CLO U^LCV_U
+         ^csv_open == 0
+      END IF
+      WRI CONCAT("LATCOLOR_ALL: ", ^err_msg)
+      DRO GBL LCV_U
+      VER Y
+      RTN
+   END IF
+
+   ! Record multi-zoom summary entry (uses last/primary mode: single mode or PSF_CRA/CRA)
+   ^z_cnt == ^z_cnt + 1
+   IF ^z_cnt <= 50
+      ^mz_z(^z_cnt)      == ^z_orig
+      ^mz_maxabs(^z_cnt) == ^cmp_maxabs(^nmodes)
+      ^mz_maxspd(^z_cnt) == ^cmp_maxspd(^nmodes)
+      ^mz_imgy(^z_cnt)   == ^cmp_maxspd_y(^nmodes)
+      ^mz_airy(^z_cnt)   == ^cmp_peak_airy(^nmodes)
+   END IF
+
+   ! ==========================================================================
+   ! PRINT REPORT FOR THIS ZOOM
+   ! ==========================================================================
+   IF ^is_inf = 1
+      ^obj_str == "infinity"
+   ELS
+      ^obj_str == "finite conjugates"
+   END IF
+
+   WRI " "
+   WRI ^sep
+   IF ^is_cmp = 1
+      WRI "LATERAL COLOR - MULTI-MODE COMPARISON (PURE MACRO-PLUS)"
+   ELS
+      WRI "LATERAL COLOR - ALL ACTIVE WAVELENGTHS (PURE MACRO-PLUS)"
+   END IF
+   WRI ^sep
+   WRI "Lens title       : " ^tit_z
+   WRI "Source lens      : " ^orig_file
+   WRI Q"Definition       : '12c'    Input field type : '3c'" ^mode_in ^typ_fld
+   IF ^is_cmp = 0
+      WRI "Chief aiming     : " ^m_aim(1)
+      WRI "Aperture policy  : " ^m_ape(1)
+   ELS
+      WRI CONCAT("Compared modes   : ", CONCAT(^m_list(1), CONCAT("  vs  ", CONCAT(^m_list(2), CONCAT("  vs  ", ^m_list(3))))))
+   END IF
+   WRI Q"Zoom             : '3d'    Samples : '3d'    Active wavelengths : '3d'" ^z_orig ^nsamp ^nw_act
+   WRI Q"Reference        : '4d.4d' nm    Sampled fraction range : 0 to '1d.4d'" ^wl_nm(^ref_idx) ^max_frac
+   WRI "Image plane      : fixed resident image surface"
+   WRI "Sign convention  : wavelength minus reference; displacement in um"
+   WRI CONCAT("Object space     : ", ^obj_str)
+   IF ^airy_mode = 1
+      WRI Q"Airy benchmark   : axial working F/# = '3d.3d'    r_Airy = '5d.4d' um  (1.22 * lam_ref * F/#)" ^fno_ax ^airy0_um
+   ELSE IF ^airy_mode = 2
+      WRI Q"Airy benchmark   : field-dependent tangential NA    axial r_Airy = '5d.4d' um" ^airy0_um
+   END IF
+   IF ^pix_um > 0
+      WRI Q"Pixel benchmark  : pitch = '5d.4d' um    (0.5 pixel = '5d.4d' um)" ^pix_um (0.5 * ^pix_um)
+   END IF
+   IF ^need_psf = 1
+      WRI Q"PSF sampling     : TGR '4d'    NRD '4d'    Explicit GRI '5d.6d' um" ^tgr ^nrd ^gri_um
+      WRI "PSF check        : full-grid centroid; inspect edge warnings and grid/window convergence"
+   END IF
+
+   ! ---- Single-mode table / RAW / extrema ----
+   IF ^is_cmp = 0
+      IF ^want_tbl = 1
+         WRI " "
+         WRI "DATA TABLE - image Y in mm; wavelength headings in nm; DeltaY values in um; * = REF"
+         ^blk_s == 1
+         WHILE ^blk_s <= ^nw_act
+            ^blk_e == ^blk_s + 5
+            IF ^blk_e > ^nw_act
+               ^blk_e == ^nw_act
+            END IF
+            ^blk_n == ^blk_e - ^blk_s + 1
+            ^hdr == "Fraction   Image Y [mm]"
+            FOR ^wi ^blk_s ^blk_e
+               ^lbl == ^w_lbl(^wi)
+               IF ^wi = ^ref_idx
+                  ^lbl == CONCAT(^lbl, "*")
+               END IF
+               WHILE LENSTR(^lbl) < 14
+                  ^lbl == CONCAT(" ", ^lbl)
+               END WHILE
+               IF LENSTR(^lbl) > 14
+                  ^lbl == SUBSTR(^lbl, LENSTR(^lbl) - 13, 14)
+               END IF
+               ^hdr == CONCAT(^hdr, CONCAT(" ", ^lbl))
+            END FOR
+            WRI " "
+            WRI ^hdr
+            WRI ^sep
+            FOR ^si 1 ^nsamp
+               IF ^blk_n = 1
+                  WRI Q"'3d.4d' '7d.6d' '7d.6d'" ^frac(^si) ^img_y(^si) ^dy(^blk_s,^si)
+               ELSE IF ^blk_n = 2
+                  WRI Q"'3d.4d' '7d.6d' '7d.6d' '7d.6d'" ^frac(^si) ^img_y(^si) ^dy(^blk_s,^si) ^dy(^blk_s+1,^si)
+               ELSE IF ^blk_n = 3
+                  WRI Q"'3d.4d' '7d.6d' '7d.6d' '7d.6d' '7d.6d'" ^frac(^si) ^img_y(^si) ^dy(^blk_s,^si) ^dy(^blk_s+1,^si) ^dy(^blk_s+2,^si)
+               ELSE IF ^blk_n = 4
+                  WRI Q"'3d.4d' '7d.6d' '7d.6d' '7d.6d' '7d.6d' '7d.6d'" ^frac(^si) ^img_y(^si) ^dy(^blk_s,^si) ^dy(^blk_s+1,^si) ^dy(^blk_s+2,^si) ^dy(^blk_s+3,^si)
+               ELSE IF ^blk_n = 5
+                  WRI Q"'3d.4d' '7d.6d' '7d.6d' '7d.6d' '7d.6d' '7d.6d' '7d.6d'" ^frac(^si) ^img_y(^si) ^dy(^blk_s,^si) ^dy(^blk_s+1,^si) ^dy(^blk_s+2,^si) ^dy(^blk_s+3,^si) ^dy(^blk_s+4,^si)
+               ELS
+                  WRI Q"'3d.4d' '7d.6d' '7d.6d' '7d.6d' '7d.6d' '7d.6d' '7d.6d' '7d.6d'" ^frac(^si) ^img_y(^si) ^dy(^blk_s,^si) ^dy(^blk_s+1,^si) ^dy(^blk_s+2,^si) ^dy(^blk_s+3,^si) ^dy(^blk_s+4,^si) ^dy(^blk_s+5,^si)
+               END IF
+            END FOR
+            ^blk_s == ^blk_e + 1
+         END WHILE
+      END IF
+
+      IF ^want_raw = 1
+         WRI "DATA: Fraction,ImageY_mm,Wavelength_nm,DeltaY_um"
+         FOR ^si 1 ^nsamp
+            FOR ^wi 1 ^nw_act
+               WRI Q"DATA '1d.8d','7d.8d','4d.4d','7d.8d'" ^frac(^si) ^img_y(^si) ^wl_nm(^wi) ^dy(^wi,^si)
+            END FOR
+         END FOR
+      END IF
+
+      WRI " "
+      WRI "SAMPLED EXTREMA - complete sampled range"
+      WRI ^sep
+      IF ^cmp_maxabs(1) = 0
+         WRI "All sampled displacements are zero."
+      ELS
+         WRI Q"Max |DeltaY| [um] : '7d.8d'    Signed DeltaY [um] : '7d.8d'" ^cmp_maxabs(1) ^cmp_maxabs_s(1)
+         WRI Q"Wavelength [nm]  : '4d.4d'    Image Y [mm] : '7d.6d'    Fraction : '1d.6d'" ^cmp_maxabs_wl(1) ^cmp_maxabs_y(1) ^cmp_maxabs_fr(1)
+         WRI Q"Max spread [um]  : '7d.8d'" ^cmp_maxspd(1)
+         WRI Q"Endpoints [nm]   : '4d.4d' to '4d.4d'    Image Y [mm] : '7d.6d'    Fraction : '1d.6d'" ^cmp_maxspd_w1(1) ^cmp_maxspd_w2(1) ^cmp_maxspd_y(1) ^cmp_maxspd_fr(1)
+         IF ^airy_mode > 0 AND ^cmp_peak_airy(1) > 0
+            ^airy_pk == ^cmp_peak_airy(1)
+            ^r_a1    == ^cmp_maxabs(1) / ^airy_pk
+            ^r_a2    == ^cmp_maxspd(1) / ^airy_pk
+            WRI Q"vs Airy radius   : r_Airy = '5d.4d' um    Max|dY|/r_Airy = '4d.3d'x    Spread/r_Airy = '4d.3d'x" ^airy_pk ^r_a1 ^r_a2
+         END IF
+         IF ^pix_um > 0
+            ^r_p1 == ^cmp_maxabs(1) / ^pix_um
+            ^r_p2 == ^cmp_maxspd(1) / ^pix_um
+            WRI Q"vs Pixel pitch   : pitch  = '5d.4d' um    Max|dY|/Pixel  = '4d.3d'x    Spread/Pixel  = '4d.3d'x" ^pix_um ^r_p1 ^r_p2
+         END IF
+      END IF
+      WRI ^sep
+
+   ! ---- Multi-mode comparison report ----
+   ELS
+      WRI " "
+      WRI "MULTI-MODE COMPARISON SUMMARY"
+      WRI ^sep
+      WRI "Mode          Max|dY| [um]   Signed [um]   MaxSpread [um]   Peak Y [mm]   Frac    Spd/Airy   Spd/Pix"
+      WRI ^sep
+      FOR ^mi 1 ^nmodes
+         ^r_a2 == 0
+         IF ^airy_mode > 0 AND ^cmp_peak_airy(^mi) > 0
+            ^r_a2 == ^cmp_maxspd(^mi) / ^cmp_peak_airy(^mi)
+         END IF
+         ^r_p2 == 0
+         IF ^pix_um > 0
+            ^r_p2 == ^cmp_maxspd(^mi) / ^pix_um
+         END IF
+         WRI Q"'12c'  '5d.6d'  '5d.6d'   '6d.6d'    '5d.4d'  '1d.4d'   '4d.3d'x   '4d.3d'x" ^m_list(^mi) ^cmp_maxabs(^mi) ^cmp_maxabs_s(^mi) ^cmp_maxspd(^mi) ^cmp_maxspd_y(^mi) ^cmp_maxspd_fr(^mi) ^r_a2 ^r_p2
+      END FOR
+      WRI ^sep
+
+      ! Quantify peak difference between Mode 3 and Mode 2 (e.g., PSF_CRA - CRA chromatic coma)
+      ^max_diff_32 == 0
+      ^max_diff_y  == 0
+      ^max_diff_fr == 0
+      FOR ^si 1 ^nsamp
+         ^diff_32 == ^cmp_spd(3, ^si) - ^cmp_spd(2, ^si)
+         IF ABSF(^diff_32) > ABSF(^max_diff_32)
+            ^max_diff_32 == ^diff_32
+            ^max_diff_y  == ^cmp_imgy(1, ^si)
+            ^max_diff_fr == ^frac(^si)
+         END IF
+      END FOR
+      WRI CONCAT("Max Spread Shift (", CONCAT(^m_list(3), CONCAT(" - ", CONCAT(^m_list(2), ")"))))
+      WRI Q"  Shift [um]       : '5d.6d'    at Image Y = '5d.4d' mm    (Fraction = '1d.4d')" ^max_diff_32 ^max_diff_y ^max_diff_fr
+
+      IF ^want_tbl = 1
+         WRI " "
+         WRI "PER-FIELD COMPARISON TABLE (Spread = max_w - min_w [um]; Peak = signed largest |DeltaY| [um])"
+         ^hdr == "  Frac   ImageY[mm]"
+         FOR ^mi 1 ^nmodes
+            ^lbl == CONCAT(^m_list(^mi), "_Spd")
+            WHILE LENSTR(^lbl) < 12
+               ^lbl == CONCAT(" ", ^lbl)
+            END WHILE
+            ^hdr == CONCAT(^hdr, ^lbl)
+         END FOR
+         ^hdr == CONCAT(^hdr, "   Diff(3-2)")
+         FOR ^mi 1 ^nmodes
+            ^lbl == CONCAT(^m_list(^mi), "_Pk")
+            WHILE LENSTR(^lbl) < 11
+               ^lbl == CONCAT(" ", ^lbl)
+            END WHILE
+            ^hdr == CONCAT(^hdr, ^lbl)
+         END FOR
+         WRI ^hdr
+         WRI ^sep
+         FOR ^si 1 ^nsamp
+            ^diff_32 == ^cmp_spd(3, ^si) - ^cmp_spd(2, ^si)
+            WRI Q"'1d.4d'   '5d.4d'  '6d.4d' '6d.4d' '6d.4d' '6d.4d' '5d.4d' '5d.4d' '5d.4d'" ^frac(^si) ^cmp_imgy(1,^si) ^cmp_spd(1,^si) ^cmp_spd(2,^si) ^cmp_spd(3,^si) ^diff_32 ^cmp_pk(1,^si) ^cmp_pk(2,^si) ^cmp_pk(3,^si)
+         END FOR
+         WRI ^sep
+      END IF
+   END IF
+
+   ! ==========================================================================
+   ! UCH PLOT (single mode or multi-mode comparison, with Airy & Pixel lines)
+   ! ==========================================================================
+   IF ^do_plot = 1
+      ^ymin_p == ^cmp_imgy(1, 1)
+      ^ymax_p == ^cmp_imgy(1, ^nsamp)
+
+      IF ^is_cmp = 0
+         ! Single-mode signed lateral color plot: [-XMA, +XMA]
+         ^xma == ^scale_in
+         IF ^xma = 0
+            ^ref_hi == ^cmp_maxabs(1)
+            IF ^airy_mode > 0 AND ^airy0_um > ^ref_hi
+               ^ref_hi == ^airy0_um
+            END IF
+            IF ^pix_um > 0 AND ^pix_um > ^ref_hi
+               ^ref_hi == ^pix_um
+            END IF
+            ^xma == 1.1 * ^ref_hi
+            IF ^xma < 1.0
+               ^xma == 1.0
+            END IF
+         END IF
+         IF ^cmp_maxabs(1) > ^xma
+            WRI "Plot scale clips some data. Set scale=0 to show every point."
+         END IF
+         ^xmi == -^xma
+
+         ^plot_tit == CONCAT("Lateral Color - ", CONCAT(^mode_in, CONCAT(" - Z", CONCAT(TRUNC(NUM_TO_STR(^z_orig)), CONCAT(" - ", ^tit_z)))))
+         OUT N
+         UCH
+         CHT CV_TEMPLATE:/line/reportLIN
+         TIT ^plot_tit
+         XLA "Lateral color: wavelength - reference (um)"
+         YLA "Reference chief-ray image Y (mm)"
+         XMI ^xmi
+         XMA ^xma
+
+         FOR ^wi 1 ^nw_act
+            ^ref_tag == ""
+            IF ^wi = ^ref_idx
+               ^ref_tag == " (REF)"
+            END IF
+            ^cmd == CONCAT('DPO "', CONCAT(^w_lbl(^wi), CONCAT(" nm", CONCAT(^ref_tag, '"'))))
+            $cmd
+            ^cidx == MODF(^wi - 1, 8) + 1
+            ^cmd == CONCAT("LIN 1 ", ^col_tbl(^cidx))
+            $cmd
+            FOR ^si 1 ^nsamp
+               ^dy(^wi, ^si) ^img_y(^si)
+            END FOR
+            END
+         END FOR
+
+         ! Overlay +/- Airy radius dashed curves
+         IF ^airy_mode > 0 AND ^airy0_um > 0
+            DPO "+Airy radius"
+            LIN 2 BLA
+            IF ^airy_mode = 1
+               ^airy0_um ^ymin_p
+               ^airy0_um ^ymax_p
+            ELS
+               FOR ^si 1 ^nsamp
+                  ^airy_f(^si) ^img_y(^si)
+               END FOR
+            END IF
+            END
+            DPO "-Airy radius"
+            LIN 2 BLA
+            IF ^airy_mode = 1
+               ^neg_val == -^airy0_um
+               ^neg_val ^ymin_p
+               ^neg_val ^ymax_p
+            ELS
+               FOR ^si 1 ^nsamp
+                  ^neg_val == -^airy_f(^si)
+                  ^neg_val ^img_y(^si)
+               END FOR
+            END IF
+            END
+         END IF
+
+         ! Overlay +/- Pixel pitch reference lines
+         IF ^pix_um > 0
+            DPO "+1 Pixel pitch"
+            LIN 3 CHA
+            ^pix_um ^ymin_p
+            ^pix_um ^ymax_p
+            END
+            DPO "-1 Pixel pitch"
+            LIN 3 CHA
+            ^neg_val == -^pix_um
+            ^neg_val ^ymin_p
+            ^neg_val ^ymax_p
+            END
+         END IF
+         GO
+         IF ^out_orig <> 0
+   OUT Y
+END IF
+
+      ELS
+         ! Multi-mode comparison plot: Total chromatic spread [0, XMA]
+         ^ref_hi == MAXF(^cmp_maxspd(1), MAXF(^cmp_maxspd(2), ^cmp_maxspd(3)))
+         ^xma == ^scale_in
+         IF ^xma = 0
+            IF ^airy_mode > 0 AND ^airy0_um > ^ref_hi
+               ^ref_hi == ^airy0_um
+            END IF
+            IF ^pix_um > 0 AND ^pix_um > ^ref_hi
+               ^ref_hi == ^pix_um
+            END IF
+            ^xma == 1.1 * ^ref_hi
+            IF ^xma < 1.0
+               ^xma == 1.0
+            END IF
+         END IF
+         IF MAXF(^cmp_maxspd(1), MAXF(^cmp_maxspd(2), ^cmp_maxspd(3))) > ^xma
+            WRI "Plot scale clips some data. Set scale=0 to show every point."
+         END IF
+
+         ^plot_tit == CONCAT("Lateral Color Spread Compare - ", CONCAT(^mode_in, CONCAT(" - Z", CONCAT(TRUNC(NUM_TO_STR(^z_orig)), CONCAT(" - ", ^tit_z)))))
+         OUT N
+         UCH
+         CHT CV_TEMPLATE:/line/reportLIN
+         TIT ^plot_tit
+         XLA "Chromatic spread: max(Y) - min(Y) across active wavelengths (um)"
+         YLA "Reference chief-ray image Y (mm)"
+         XMI 0
+         XMA ^xma
+
+         FOR ^mi 1 ^nmodes
+            ^cmd == CONCAT('DPO "', CONCAT(^m_list(^mi), ' spread"'))
+            $cmd
+            ^cmd == CONCAT("LIN 1 ", ^cmp_c(^mi))
+            $cmd
+            FOR ^si 1 ^nsamp
+               ^cmp_spd(^mi, ^si) ^cmp_imgy(^mi, ^si)
+            END FOR
+            END
+         END FOR
+
+         IF ^airy_mode > 0 AND ^airy0_um > 0
+            DPO "Airy radius"
+            LIN 2 BLA
+            IF ^airy_mode = 1
+               ^airy0_um ^ymin_p
+               ^airy0_um ^ymax_p
+            ELS
+               FOR ^si 1 ^nsamp
+                  ^cmp_airy(^si) ^cmp_imgy(1, ^si)
+               END FOR
+            END IF
+            END
+         END IF
+
+         IF ^pix_um > 0
+            DPO "1 Pixel pitch"
+            LIN 3 CHA
+            ^pix_um ^ymin_p
+            ^pix_um ^ymax_p
+            END
+         END IF
+         GO
+         IF ^out_orig <> 0
+   OUT Y
+END IF
+      END IF
+   END IF
+END FOR
+
+! ============================================================================
+! CLOSE CSV & MULTI-ZOOM SUMMARY
+! ============================================================================
+IF ^csv_open = 1
+   CLO U^LCV_U
+   ^csv_open == 0
+   WRI "CSV saved in current CODE V directory: " ^csv_file
+END IF
+
+IF ^z_cnt >= 2
+   WRI " "
+   WRI ^sep
+   WRI CONCAT("MULTI-ZOOM SUMMARY - MODE: ", ^m_list(^nmodes))
+   WRI ^sep
+   WRI "Zoom   Max|dY| [um]   MaxSpread [um]   Peak Y [mm]   r_Airy [um]   Spd/Airy   Spd/Pix"
+   WRI ^sep
+   FOR ^i 1 ^z_cnt
+      ^r_a2 == 0
+      IF ^airy_mode > 0 AND ^mz_airy(^i) > 0
+         ^r_a2 == ^mz_maxspd(^i) / ^mz_airy(^i)
+      END IF
+      ^r_p2 == 0
+      IF ^pix_um > 0
+         ^r_p2 == ^mz_maxspd(^i) / ^pix_um
+      END IF
+      WRI Q"'3d'   '6d.6d'    '6d.6d'    '5d.4d'    '5d.4d'    '4d.3d'x   '4d.3d'x" ^mz_z(^i) ^mz_maxabs(^i) ^mz_maxspd(^i) ^mz_imgy(^i) ^mz_airy(^i) ^r_a2 ^r_p2
+   END FOR
+   WRI ^sep
+END IF
+
+WRI "LATCOLOR_ALL completed; resident lens restored."
+DRO GBL LCV_U
+VER Y
