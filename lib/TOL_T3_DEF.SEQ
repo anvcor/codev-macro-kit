@@ -123,6 +123,8 @@ FCT @TOL_T3(NUM ^mode)
     GBL NUM ^T3_PUM ^T3_QT(6) ^T3_QY(6) ^T3_QX(3) ^T3_QL(6) ^T3_AE(10) ^T3_AL(10) ^T3_SX
     GBL NUM ^T3_PJN ^T3_PJK(8) ^T3_PJA(8) ^T3_PJB(8) ^T3_PJY ^T3_PJX
     GBL NUM ^TF_W6 ^TF_CL6 ^TF_RS6
+    GBL NUM ^T3_AGM ^T3_OXM ^T3_NF ^T3_FWF(25) ^T3_VF(25) ^T3_PX(25) ^T3_PY(25) ^T3_STM
+    GBL NUM ^T3_QYF(25,6) ^T3_QXF(25,3) ^T3_GAF(25,15) ^T3_GD0(4)
     NUM ^pjn ^iq ^im ^id ^nd ^dot ^nr0 ^nrm ^c2s ^pn(2) ^gm(2,6) ^gc(2) ^pr(2) ^pu(16,11) ^pd(16,11) ^bv(11) ^wv(11) ^dl(11)
     NUM ^c1(62) ^c2(62) ^c3(62) ^c4(62) ^cgd(62) ^wc(6) ^ncv ^nax ^kk ^hh2 ^dna ^x1 ^x2 ^x3 ^x4 ^dd1 ^dd2 ^dd3
     NUM ^pum ^il2 ^csx ^qt1 ^qt2 ^qt3 ^qt4 ^qt5 ^qt6 ^ql1 ^ql2 ^ql3 ^ql4 ^ql5 ^ql6
@@ -142,6 +144,7 @@ FCT @TOL_T3(NUM ^mode)
     NUM ^xc1(2) ^xc2(2) ^xc3(2) ^xc4(2) ^xcg(2) ^xia(2) ^xib(2)
     NUM ^m ^nc ^pv ^ot ^two ^xd1 ^xd2 ^xd3 ^xd4 ^xa1 ^xa2 ^xa3 ^xa4 ^xdd ^xb ^xbt ^kf1 ^kf2 ^ia ^ib
     NUM ^nn ^st ^rss ^tot ^res
+    NUM ^pfn ^agm ^oxm ^qay(6) ^qax(3) ^qab(15) ^qch ^wwk ^ry1 ^ry2 ^ry3 ^rx1 ^rx2 ^r3e ^r4e ^d0 ^f ^vf ^lps
 
     ^nl == (NUM S) - 1
     ^np == ^TF_NP
@@ -199,6 +202,25 @@ FCT @TOL_T3(NUM ^mode)
         ^wc(^k) == ^TF_W(^k)
     END FOR
     ^wc(6) == ^TF_W6
+    ^agm == ^T3_AGM
+    ^oxm == ^T3_OXM
+    IF ^oxm <= 0
+        ^oxm == 1
+    END IF
+    ^pfn == 0
+    IF (^pum = 1) AND (^TF_MODE = 1) AND (^T3_NF >= 1) AND ((^agm > 0) OR (ABSF(^oxm - 1) > 1.0E-6) OR (^dg = 1))
+        ^pfn == 1
+        ^qch == 0
+        FOR ^j 1 6
+            ^qay(^j) == 0
+        END FOR
+        FOR ^j 1 3
+            ^qax(^j) == 0
+        END FOR
+        FOR ^j 1 15
+            ^qab(^j) == 0
+        END FOR
+    END IF
     ! 元件补偿器的三阶投影（^T3_PJN > 0 时；按像差分量拆分时不做）。两个方向各自的度量，下标 1 = Y 向、2 = X 向：
     ! ^gm 是 (S2*, S3~, S4~) 的二次型（顺序 11 22 33 12 13 23，交叉项已乘 2），^gc 是每个波长色差分量的系数
     ^pjn == ^T3_PJN
@@ -812,6 +834,52 @@ FCT @TOL_T3(NUM ^mode)
                         ^pr(^id) == ^x
                     END FOR
                     ^vt(^p) == ^vt(^p) + ^wz * (^pr(1) + ^pr(2))
+                    IF ^pfn = 1
+                        ^wwk == ^wz * ^wc(^k) * ^wc(^k)
+                        ^ry1 == ^s2
+                        ^ry2 == ^s3
+                        ^ry3 == ^s4
+                        ^nn == ^pn(1)
+                        FOR ^im 1 ^nn
+                            ^dot == ^s2 * ^pd(^im,1) + ^s3 * ^pd(^im,2) + ^s4 * ^pd(^im,3)
+                            IF ^chr = 1
+                                FOR ^iw 1 ^nw
+                                    ^j1 == 3 + ^iw
+                                    ^dot == ^dot + ^bv(^j1) * ^pd(^im,^j1)
+                                END FOR
+                            END IF
+                            ^ry1 == ^ry1 - ^dot * ^pu(^im,1)
+                            ^ry2 == ^ry2 - ^dot * ^pu(^im,2)
+                            ^ry3 == ^ry3 - ^dot * ^pu(^im,3)
+                        END FOR
+                        ^ry2 == ^oxm * ^ry2
+                        ^ry3 == ^oxm * ^ry3
+                        ^qay(1) == ^qay(1) + ^wwk * ^ry1 * ^ry1
+                        ^qay(2) == ^qay(2) + ^wwk * ^ry2 * ^ry2
+                        ^qay(3) == ^qay(3) + ^wwk * ^ry3 * ^ry3
+                        ^qay(4) == ^qay(4) + ^wwk * ^ry1 * ^ry2
+                        ^qay(5) == ^qay(5) + ^wwk * ^ry1 * ^ry3
+                        ^qay(6) == ^qay(6) + ^wwk * ^ry2 * ^ry3
+                        ^rx1 == ^s2
+                        ^rx2 == ^s3
+                        ^nn == ^pn(2)
+                        FOR ^im 1 ^nn
+                            ^iq == 8 + ^im
+                            ^dot == ^s2 * ^pd(^iq,1) + ^s3 * ^pd(^iq,2) + ^s4 * ^pd(^iq,3)
+                            IF ^chr = 1
+                                FOR ^iw 1 ^nw
+                                    ^j1 == 3 + ^iw
+                                    ^dot == ^dot + ^bv(^j1) * ^pd(^iq,^j1)
+                                END FOR
+                            END IF
+                            ^rx1 == ^rx1 - ^dot * ^pu(^iq,1)
+                            ^rx2 == ^rx2 - ^dot * ^pu(^iq,2)
+                        END FOR
+                        ^rx2 == ^oxm * ^rx2
+                        ^qax(1) == ^qax(1) + ^wwk * ^rx1 * ^rx1
+                        ^qax(2) == ^qax(2) + ^wwk * ^rx2 * ^rx2
+                        ^qax(3) == ^qax(3) + ^wwk * ^rx1 * ^rx2
+                    END IF
                     IF ^dg = 1
                         ! 彗差、色差两列仍是补偿之前的量
                         ^vy(^p) == ^vy(^p) + ^wz * ^pr(1)
@@ -825,6 +893,23 @@ FCT @TOL_T3(NUM ^mode)
                     ^cm == ^s2 * ^s2
                     ^t == ^qt1 * ^cm + ^qt2 * ^s3 * ^s3 + ^qt3 * ^s4 * ^s4 + ^qt4 * ^s2 * ^s3 + ^qt5 * ^s2 * ^s4 + ^qt6 * ^s3 * ^s4
                     ^vt(^p) == ^vt(^p) + ^wz * (^t + ^cc * (^csx + ^cs2))
+                    IF ^pfn = 1
+                        ^wwk == ^wz * ^wc(^k) * ^wc(^k)
+                        ^ry2 == ^oxm * ^s3
+                        ^ry3 == ^oxm * ^s4
+                        ^qay(1) == ^qay(1) + ^wwk * ^s2 * ^s2
+                        ^qay(2) == ^qay(2) + ^wwk * ^ry2 * ^ry2
+                        ^qay(3) == ^qay(3) + ^wwk * ^ry3 * ^ry3
+                        ^qay(4) == ^qay(4) + ^wwk * ^s2 * ^ry2
+                        ^qay(5) == ^qay(5) + ^wwk * ^s2 * ^ry3
+                        ^qay(6) == ^qay(6) + ^wwk * ^ry2 * ^ry3
+                        ^qax(1) == ^qax(1) + ^wwk * ^s2 * ^s2
+                        ^qax(2) == ^qax(2) + ^wwk * ^ry2 * ^ry2
+                        ^qax(3) == ^qax(3) + ^wwk * ^s2 * ^ry2
+                        IF ^chr = 1
+                            ^qch == ^qch + ^wwk * ^cc
+                        END IF
+                    END IF
                     IF ^dg = 1
                         ^x == ^il2 * (^T3_QX(1) * ^cm + ^T3_QX(2) * ^s3 * ^s3 + ^T3_QX(3) * ^s2 * ^s3)
                         ^vy(^p) == ^vy(^p) + ^wz * (^t - ^x + ^cc * ^cs2)
@@ -908,6 +993,27 @@ FCT @TOL_T3(NUM ^mode)
                         ^cm == ^ae1 * ^r1 * ^r1 + ^ae2 * ^r2 * ^r2 + ^ae3 * ^r3 * ^r3 + ^ae4 * ^r4 * ^r4
                         ^cm == ^cm + 2 * (^ae5 * ^r1 * ^r2 + ^ae6 * ^r1 * ^r3 + ^ae7 * ^r1 * ^r4 + ^ae8 * ^r2 * ^r3 + ^ae9 * ^r2 * ^r4 + ^ae10 * ^r3 * ^r4)
                         ^cm == ^t * ^t * ^cm
+                        IF ^pfn = 1
+                            ^wwk == ^wz * ^wc(^k) * ^wc(^k) * ^t * ^t
+                            ^r3e == ^oxm * ^r3
+                            ^r4e == ^oxm * ^r4
+                            ^d0 == ^T3_GD0(1) * ^r1 + ^T3_GD0(2) * ^r2 + ^T3_GD0(3) * ^r3e + ^T3_GD0(4) * ^r4e
+                            ^qab(1) == ^qab(1) + ^wwk * ^r1 * ^r1
+                            ^qab(2) == ^qab(2) + ^wwk * ^r2 * ^r2
+                            ^qab(3) == ^qab(3) + ^wwk * ^r3e * ^r3e
+                            ^qab(4) == ^qab(4) + ^wwk * ^r4e * ^r4e
+                            ^qab(5) == ^qab(5) + ^wwk * ^d0 * ^d0
+                            ^qab(6) == ^qab(6) + ^wwk * ^r1 * ^r2
+                            ^qab(7) == ^qab(7) + ^wwk * ^r1 * ^r3e
+                            ^qab(8) == ^qab(8) + ^wwk * ^r1 * ^r4e
+                            ^qab(9) == ^qab(9) + ^wwk * ^r1 * ^d0
+                            ^qab(10) == ^qab(10) + ^wwk * ^r2 * ^r3e
+                            ^qab(11) == ^qab(11) + ^wwk * ^r2 * ^r4e
+                            ^qab(12) == ^qab(12) + ^wwk * ^r2 * ^d0
+                            ^qab(13) == ^qab(13) + ^wwk * ^r3e * ^r4e
+                            ^qab(14) == ^qab(14) + ^wwk * ^r3e * ^d0
+                            ^qab(15) == ^qab(15) + ^wwk * ^r4e * ^d0
+                        END IF
                     ELS
                     ^bt == ^r3 / 4 + ^r4 / 2
                     ^cm == (^T3_M11 * ^r1 * ^r1 + 2 * ^T3_M12 * ^r1 * ^bt + ^T3_M22 * ^bt * ^bt) / 3
@@ -1035,5 +1141,46 @@ FCT @TOL_T3(NUM ^mode)
         END FOR
     END IF
     ^TF_TOT == SQRTF(^tot)
+    IF ^pfn = 1
+        ^lps == 0
+        FOR ^f 1 ^T3_NF
+            ^vf == ^il2 * (^T3_QYF(^f,1)*^qay(1) + ^T3_QYF(^f,2)*^qay(2) + ^T3_QYF(^f,3)*^qay(3) + ^T3_QYF(^f,4)*^qay(4) + ^T3_QYF(^f,5)*^qay(5) + ^T3_QYF(^f,6)*^qay(6))
+            ^vf == ^vf + ^il2 * (^T3_QXF(^f,1)*^qax(1) + ^T3_QXF(^f,2)*^qax(2) + ^T3_QXF(^f,3)*^qax(3))
+            ^vf == ^vf + ^T3_GAF(^f,1)*^qab(1) + ^T3_GAF(^f,2)*^qab(2) + ^T3_GAF(^f,3)*^qab(3) + ^T3_GAF(^f,4)*^qab(4) + ^T3_GAF(^f,5)*^qab(5)
+            ^vf == ^vf + ^T3_GAF(^f,6)*^qab(6) + ^T3_GAF(^f,7)*^qab(7) + ^T3_GAF(^f,8)*^qab(8) + ^T3_GAF(^f,9)*^qab(9) + ^T3_GAF(^f,10)*^qab(10)
+            ^vf == ^vf + ^T3_GAF(^f,11)*^qab(11) + ^T3_GAF(^f,12)*^qab(12) + ^T3_GAF(^f,13)*^qab(13) + ^T3_GAF(^f,14)*^qab(14) + ^T3_GAF(^f,15)*^qab(15)
+            IF (^chr = 1) AND (^pjn = 0)
+                IF ^T3_STM = 1
+                    ^vf == ^vf + ^qch * 4 / 12
+                ELS
+                    ^vf == ^vf + ^qch * (^T3_PX(^f)*^T3_PX(^f) + ^T3_PY(^f)*^T3_PY(^f))
+                END IF
+            END IF
+            IF ^vf < 0
+                ^vf == 0
+            END IF
+            ^T3_VF(^f) == SQRTF(^vf)
+            IF ^agm = 0
+                ^lps == ^lps + ^T3_FWF(^f) * ^vf
+            END IF
+            IF ^agm = 1
+                ^lps == ^lps + ^T3_FWF(^f) * ^vf * ^vf
+            END IF
+            IF ^agm = 2
+                ^lps == ^lps + ^T3_FWF(^f) * ^vf * ^vf * ^vf
+            END IF
+        END FOR
+        IF (^agm > 0) OR (ABSF(^oxm - 1) > 1.0E-6)
+            IF ^agm = 0
+                ^TF_TOT == SQRTF(^lps)
+            END IF
+            IF ^agm = 1
+                ^TF_TOT == SQRTF(SQRTF(^lps))
+            END IF
+            IF ^agm = 2
+                ^TF_TOT == ^lps ** (1 / 6)
+            END IF
+        END IF
+    END IF
     ^res == ^TF_TOT
 END FCT ^res

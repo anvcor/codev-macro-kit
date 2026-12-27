@@ -215,11 +215,11 @@ export const CASES = [
     expect: [['^T3_FWM == 1', true], ['^T3_FWL(1)', false], ['@T3RUN', false], ['^T3_CHR', false], ['^T3_SPL', false], ['^T3_PUP == 1', true], ['椭圆光瞳', true], ['^T3_STA', false]],
   },
   {
-    // 拆成多条约束 + 倍率色差：驱动约束在前，其余约束运行时生成
+    // 拆成多条约束 + 倍率色差（L2 模式下）：驱动约束在前，其余约束运行时生成
     id: 'tolt3_split_chr',
     preset: 'e11',
     project: { name: 'T25T3S' },
-    modules: { tolt3: { on: true, p: { split: 'elem', chr: true } } },
+    modules: { tolt3: { on: true, p: { fw: 'wtf', split: 'elem', chr: true } } },
     expect: [
       ['^T3_SPL == 1', true], ['^T3_CHR == 1', true], ['@T3RUN == @TOL_T3(0)', true], ['DSP @T3RUN', true], ['$t3_c', true],
       ['^T3_R(600)', true], ['LCL STR ^t3_n ^t3_c', false], ['含倍率色差', true], ['按元件拆成多条', true],
@@ -229,8 +229,45 @@ export const CASES = [
     id: 'tolt3_split_comp',
     preset: 'e11',
     project: { name: 'T25T3P' },
-    modules: { tolt3: { on: true, p: { split: 'comp' } } },
+    modules: { tolt3: { on: true, p: { fw: 'wtf', split: 'comp' } } },
     expect: [['^T3_SPL == 3', true], ['^T3_CHR == 0', true], ['FOR ^t3_i 1 ^T3_NR', true]],
+  },
+  {
+    // 中视场强化（v2.0.0 默认）：钟形权重 + L4 Soft-Max + 离轴倍率 1.35，并在 ELS 中清零
+    id: 'tolt3_mid_default',
+    preset: 'e11',
+    project: { name: 'T25MID' },
+    modules: { tolt3: { on: true } },
+    expect: [
+      ['^T3_FWM == 3', true], ['^T3_AGG == 1', true], ['^T3_OFX == 1.35', true],
+      ['   ^T3_AGG == 0', true], ['   ^T3_OFX == 0', true], ['，中视场强化', true],
+      ['^t3_mw', false],
+    ],
+  },
+  {
+    // 中视场强化 + 元件补偿器投影 + 中视场子午权重抬升（动态按相对视场 0.42..0.92 选择，不写死 F5..F9）
+    id: 'tolt3_mid_proj_wty',
+    preset: 'e11',
+    project: { name: 'T25MIDW' },
+    modules: {
+      tolt3: { on: true, p: { wt: 0.01, fw: 'mid', proj: true, midWty: true } },
+      tolerance: { p: { cmp: 'CMP DLT S13\nCMP DSX S6..7\nCMP DSY S6..7\nCMP BTX S6..7\nCMP BTY S6..7' } },
+    },
+    expect: [
+      ['^t3_wt == 0.01', true], ['^T3_FWM == 3', true], ['^T3_AGG == 1', true], ['^T3_OFX == 1.35', true],
+      ['^T3_PRJ == 1', true], ['^t3_mw == 1.3', true],
+      ['WTY F^t3_i Z^t3_z ((WTF F^t3_i Z^t3_z) * ^t3_mw)', true],
+      ['^T3_NF', true], ['^T3_HFA(25)', true], ['，中视场 WTY×1.3', true],
+      ['F10', false],
+    ],
+  },
+  {
+    // 中视场强化（L4）与拆分互斥：自动退回一条约束
+    id: 'tolt3_mid_split_guard',
+    preset: 'e11',
+    project: { name: 'T25MIDS' },
+    modules: { tolt3: { on: true, p: { fw: 'mid', split: 'elem' } } },
+    expect: [['@T3RUN', false], ['^T3_SPL', false], ['@TOLT3 == @TOL_T3(0)', true], ['^T3_AGG == 1', true]],
   },
   {
     // 标准差方式不能拆：按一条约束生成

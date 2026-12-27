@@ -35,10 +35,12 @@
 !                                        面范围和某个元件完全一样时，这个元件自己的偏心 / 倾斜条目不生成
 !                                        （TOR 里它被自己完全补偿，敏感度是 0；也让补偿元件留着像差"杠杆"）。
 !                                        三阶公式不算别的元件被它补偿掉多少。
-!     ^T3_FWM ^T3_FWL(f)                 视场平均用的视场权重（读走以后清零）：0 = 镜头的 WTF（默认）；1 = 各视场相同；
-!                                        2 = 用 ^T3_FWL(f) 里逐个视场给的数（最多 25 个视场，没给的按 0）。
-!                                        镜头的 WTF 通常边缘小，再乘上渐晕折算，边缘视场几乎不进惩罚；
-!                                        想压边缘视场的敏感度（TOR 里边缘视场的累计概率曲线太斜）就用 1 或 2。
+!     ^T3_FWM ^T3_FWL(f)                 视场平均用的视场权重（读走以后清零）：0 = 镜头的 WTF；1 = 各视场相同；
+!                                        2 = 用 ^T3_FWL(f) 里逐个视场给的数（最多 25 个视场，没给的按 0）；
+!                                        3 = 内置中视场钟形权重（0.65H 处峰值 3.0，0H 约 0.32，1.0H 约 0.67；适合中视场强化）。
+!     ^T3_AGG ^T3_OFX                    中视场降敏增强（读走以后清零，结果记在 ^T3_AGM ^T3_OXM；仅椭圆光瞳求和模式）：
+!                                        ^T3_AGG：0 = L2 均方根（原版）；1 = L4 Soft-Max（防中视场尖峰）；2 = L6 强 Soft-Max。
+!                                        ^T3_OFX：离轴像差 (S3~, S4~, r3, r4) 相对倍率（<= 0 按 1；推荐 1.35）。
 !     ^T3_PUP                            光瞳模型（读走以后清零，结果记在 ^T3_PUM）：
 !                                        0 = 圆光瞳，半径 σ = 1 - (VUY + VLY)/2（2026-12-14 之前的算法；不设这个变量时就是它）
 !                                        1 = 光阑坐标下的椭圆光瞳（见下面"视场平均"的说明；和 TOR 对得更准，超广角必须用这个；生成器 2026-12-15 起默认写 1）
@@ -108,12 +110,14 @@ GBL NUM ^T3_PUP ^T3_PUM ^T3_QT(6) ^T3_QY(6) ^T3_QX(3) ^T3_QL(6) ^T3_AE(10) ^T3_A
 GBL NUM ^T3_PX(25) ^T3_PY(25) ^T3_P0(25)
 GBL NUM ^T3_PRJ ^T3_PJN ^T3_PJK(8) ^T3_PJA(8) ^T3_PJB(8) ^T3_PJY ^T3_PJX
 GBL NUM ^TF_TFR ^TF_W6 ^TF_CL6 ^TF_RS6
+GBL NUM ^T3_AGG ^T3_AGM ^T3_OFX ^T3_OXM ^T3_NF ^T3_FWF(25) ^T3_HFA(25) ^T3_VF(25)
+GBL NUM ^T3_QYF(25,6) ^T3_QXF(25,3) ^T3_GAF(25,15) ^T3_GD0(4)
 LCL NUM ^gf(40) ^ge(40) ^i ^j ^k ^g ^is ^ie ^ns ^nl ^np ^s1 ^s2 ^flat ^val ^z ^m ^ka ^kb ^kk ^skd ^skt
 LCL NUM ^f ^nf ^w ^sw ^hf ^sg ^ymx ^yv ^inf ^qa ^qb ^qq ^saa ^sab ^sbb ^saq ^sbq ^sqq
 LCL NUM ^p ^wl ^sl ^swt ^gid ^ndt ^nt5 ^ncv ^nov
 LCL NUM ^ust ^urr ^usx ^usy ^uy0 ^usw ^ueq ^uq ^ui ^uj ^ux ^uy ^ur2 ^ut ^uu ^uang ^uhf ^uw ^uk ^un
 LCL NUM ^uqa(36) ^uqb(36) ^uqw(36) ^ugv(10) ^ugm(10,10) ^ug1(10) ^ugb(10) ^uga(10) ^ugs(10,10)
-LCL NUM ^ua(4,4) ^ul(4,4) ^usta ^ufs ^ufv
+LCL NUM ^ua(4,4) ^ul(4,4) ^usta ^ufs ^ufv ^ugf(10,10) ^ubd
 LCL STR ^ty
 
 ^ns == (NUM S)
@@ -464,6 +468,11 @@ FOR ^f 1 ^nf
          ^w == ^T3_FWL(^f)
       END IF
    END IF
+   IF ^T3_FWM = 3
+      ^ubd == (^hf - 0.65) / 0.28
+      ^ubd == 1 + ^ubd * ^ubd
+      ^w == 0.25 + 2.75 / (^ubd * ^ubd)
+   END IF
    ^sw == ^sw + ^w
    ^T3_S2 == ^T3_S2 + ^w * ^sg * ^sg
    ^T3_H2 == ^T3_H2 + ^w * ^hf * ^hf * ^sg**4
@@ -563,6 +572,15 @@ IF ^T3_PUM = 1
    ! 视场权重全是 0 时按各视场相同
    ^usw == 0
    FOR ^f 1 ^nf
+      IF ^inf = 1
+         ^yv == ABSF(TANF((YAN F^f Z^z) * 3.14159265358979 / 180))
+      ELS
+         ^yv == ABSF((YRI F^f Z^z))
+      END IF
+      ^uhf == 0
+      IF ^ymx > 0
+         ^uhf == ^yv / ^ymx
+      END IF
       ^uw == (WTF F^f)
       IF ^T3_FWM = 1
          ^uw == 1
@@ -572,6 +590,11 @@ IF ^T3_PUM = 1
          IF ^f <= 25
             ^uw == ^T3_FWL(^f)
          END IF
+      END IF
+      IF ^T3_FWM = 3
+         ^ubd == (^uhf - 0.65) / 0.28
+         ^ubd == 1 + ^ubd * ^ubd
+         ^uw == 0.25 + 2.75 / (^ubd * ^ubd)
       END IF
       ^usw == ^usw + ^uw
    END FOR
@@ -619,6 +642,11 @@ IF ^T3_PUM = 1
             ^uw == ^T3_FWL(^f)
          END IF
       END IF
+      IF ^T3_FWM = 3
+         ^ubd == (^uhf - 0.65) / 0.28
+         ^ubd == 1 + ^ubd * ^ubd
+         ^uw == 0.25 + 2.75 / (^ubd * ^ubd)
+      END IF
       IF ^ueq = 1
          ^uw == 1
       END IF
@@ -661,11 +689,15 @@ IF ^T3_PUM = 1
          ^T3_PX(^f) == ^usx
          ^T3_PY(^f) == ^usy
          ^T3_P0(^f) == ^uy0
+         ^T3_HFA(^f) == ^uhf
+         ^T3_FWF(^f) == ^uw
       END IF
       IF ^uw > 0
          ^usw == ^usw + ^uw
          ^T3_S2 == ^T3_S2 + ^uw * ^usy * ^usy
          ^T3_SX == ^T3_SX + ^uw * ^usx * ^usx
+      END IF
+      IF (^uw > 0) OR (^f <= 25)
          FOR ^ui 1 10
             ^ug1(^ui) == 0
             ^ugb(^ui) == 0
@@ -724,9 +756,38 @@ IF ^T3_PUM = 1
                   ! 横向像差：只扣平均值（像点平移）；1/12 让纯离焦和波前方差时相同
                   ^ut == (^ugm(^ui,^uj) - ^ug1(^ui) * ^ug1(^uj)) / 12
                END IF
-               ^ugs(^ui,^uj) == ^ugs(^ui,^uj) + ^uw * ^ut
+               ^ugf(^ui,^uj) == ^ut
+               IF ^uw > 0
+                  ^ugs(^ui,^uj) == ^ugs(^ui,^uj) + ^uw * ^ut
+               END IF
             END FOR
          END FOR
+         IF ^f <= 25
+            ^T3_QYF(^f,1) == ^ugf(1,1)
+            ^T3_QYF(^f,2) == ^ugf(2,2)
+            ^T3_QYF(^f,3) == ^ugf(3,3)
+            ^T3_QYF(^f,4) == 2 * ^ugf(2,1)
+            ^T3_QYF(^f,5) == 2 * ^ugf(3,1)
+            ^T3_QYF(^f,6) == 2 * ^ugf(3,2)
+            ^T3_QXF(^f,1) == ^ugf(4,4)
+            ^T3_QXF(^f,2) == ^ugf(5,5)
+            ^T3_QXF(^f,3) == 2 * ^ugf(5,4)
+            ^T3_GAF(^f,1) == ^ugf(6,6)
+            ^T3_GAF(^f,2) == ^ugf(7,7)
+            ^T3_GAF(^f,3) == ^ugf(8,8)
+            ^T3_GAF(^f,4) == ^ugf(9,9)
+            ^T3_GAF(^f,5) == ^ugf(10,10)
+            ^T3_GAF(^f,6) == 2 * ^ugf(7,6)
+            ^T3_GAF(^f,7) == 2 * ^ugf(8,6)
+            ^T3_GAF(^f,8) == 2 * ^ugf(9,6)
+            ^T3_GAF(^f,9) == 2 * ^ugf(10,6)
+            ^T3_GAF(^f,10) == 2 * ^ugf(8,7)
+            ^T3_GAF(^f,11) == 2 * ^ugf(9,7)
+            ^T3_GAF(^f,12) == 2 * ^ugf(10,7)
+            ^T3_GAF(^f,13) == 2 * ^ugf(9,8)
+            ^T3_GAF(^f,14) == 2 * ^ugf(10,8)
+            ^T3_GAF(^f,15) == 2 * ^ugf(10,9)
+         END IF
       END IF
    END FOR
    IF ^usw > 0
@@ -743,6 +804,24 @@ IF ^T3_PUM = 1
          END FOR
       END FOR
    END IF
+   ^T3_NF == ^nf
+   IF ^T3_NF > 25
+      ^T3_NF == 25
+   END IF
+   FOR ^f 1 ^T3_NF
+      IF ^usw > 0
+         ^T3_FWF(^f) == ^T3_FWF(^f) / ^usw
+      ELS
+         ^T3_FWF(^f) == 1 / ^T3_NF
+      END IF
+   END FOR
+   FOR ^ui 1 4
+      ^uk == ^ui + 5
+      ^T3_GD0(^ui) == 0
+      IF ^ugs(10,10) > 0
+         ^T3_GD0(^ui) == -^ugs(10,^uk) / ^ugs(10,10)
+      END IF
+   END FOR
    ! 偏心四类的二次型
    ^T3_QY(1) == ^ugs(1,1)
    ^T3_QY(2) == ^ugs(2,2)
@@ -920,14 +999,24 @@ IF (^sl > 0) AND (^swt > 0)
    END IF
 END IF
 
+! ---------------------------------------------------------------- 中视场聚合与离轴倍率
+^T3_AGM == 0
+IF (^T3_PUM = 1) AND (^TF_MODE = 1) AND ((^T3_AGG = 1) OR (^T3_AGG = 2))
+   ^T3_AGM == ^T3_AGG
+END IF
+^T3_OXM == 1
+IF (^T3_PUM = 1) AND (^TF_MODE = 1) AND (^T3_OFX > 0)
+   ^T3_OXM == ^T3_OFX
+END IF
+
 ! ---------------------------------------------------------------- 拆成多条残差
 ^T3_SPM == 0
 ^T3_NR == 0
 IF (^T3_SPL >= 1) AND (^T3_SPL <= 3)
-   IF ^TF_MODE = 1
+   IF (^TF_MODE = 1) AND (^T3_AGM = 0)
       ^T3_SPM == ^T3_SPL
    ELS
-      WRI "TOL_T3: splitting into several residuals only works with the sum statistic - not split."
+      WRI "TOL_T3: splitting into several residuals only works with L2 sum statistic - not split."
    END IF
 END IF
 IF (^T3_SPM = 3) AND (^T3_PJN > 0)
@@ -1034,8 +1123,14 @@ END IF
 IF ^T3_FWM = 2
    WRI "   field weights of the penalty: user list (^T3_FWL)"
 END IF
-IF (^T3_FWM <> 1) AND (^T3_FWM <> 2)
+IF ^T3_FWM = 3
+   WRI "   field weights of the penalty: mid-field bell (peak at 0.65H)"
+END IF
+IF (^T3_FWM <> 1) AND (^T3_FWM <> 2) AND (^T3_FWM <> 3)
    WRI "   field weights of the penalty: lens WTF"
+END IF
+IF (^T3_AGM > 0) OR (ABSF(^T3_OXM - 1) > 1.0E-6)
+   WRI Q"   mid-field focus: agg = '1d' (0 L2 / 1 L4 / 2 L6)   w_offax = '1.2d'" ^T3_AGM ^T3_OXM
 END IF
 IF ^T3_STM = 1
    WRI "   statistic: tangential transverse aberration (wavefront slope along y, mean removed), scaled so that defocus equals its RMS wavefront value"
@@ -1070,3 +1165,5 @@ END IF
 ^T3_FWM == 0
 ^T3_PRJ == 0
 ^TF_TFR == 0
+^T3_AGG == 0
+^T3_OFX == 0

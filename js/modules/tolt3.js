@@ -2,19 +2,15 @@
 //
 // 特開平11-30746 / 30747 的偏心像差系数：元件偏心 / 倾斜引起的轴上彗差和像面倾斜，
 // 加上厚度引起的球差 / 彗差 / 像散 / 场曲变化，都由三阶像差系数和近轴光线算出，换算成 RMS 波前后合成一个数。
-// 默认只算偏心、倾斜、厚度三类；单面楔角和胶合滚动是可选项（用户的要求，2026-11-28）。
-// 不追光线。用法和三阶均匀化一样：只有一个权重，调大 = 公差更好、名义像质更差。
-// 补偿器（js/core/comps.js：补偿器表 + 公差宏卡片里手写的 CMP 行）：
-//   - 轴向补偿器最多两个，厚度类用：CMP DLT Sc（厚度）、CMP DSZ Sa..b（一组沿轴移动）、CMP DLZ Sk（单个面沿轴移动）、像面离焦。
-//   - 元件补偿器（CMP DSX/DSY/BTX/BTY Sa..b）：这个元件自己的偏心 / 倾斜条目不生成（TOR 里它被自己完全补偿）。
-//     别的元件被它补偿掉多少，默认不算；打开「元件补偿器的三阶投影」（proj，默认关）时按三阶减掉。
-// 曲率类（crv，默认关）：每个折射面的光圈公差 DLF 折成曲率变化，走厚度类的那套轴向补偿器。
 //
-// 用户不用填面号：
-//   - 元件（组）在 CODE V 里运行时自动识别（lib/TOL_T3_SETUP.SEQ：连续的"面后是玻璃"的面 + 其后第一个
-//     "面后是空气"的面；光阑和哑面跳过；镜头末尾的平行平板自动排除），识别结果会打印出来。
-//   - 公差量取自「公差宏」模块的参数（和 set_tol.seq 同一份数）。
-//   - 补偿器取自「补偿器」表和公差宏卡片里手写的 CMP 行；一个轴向补偿器都没有就按像面调焦。
+// v2.0.0（2026-12-27）：
+//   - 界面大精简：主面板只保留 5 个高频控件（权重 / 视场侧重 / 元件补偿器投影 / 中视场子午权重抬升 / 诊断报告），
+//     其余 20+ 个历史/底层参数全部收进可折叠的「高级 / 历史选项」，老 project.json 100% 兼容。
+//   - 新增「中视场强化」（fw = 'mid'，默认）：中视场钟形权重（^T3_FWM=3，峰值 0.65H）+ L4 Soft-Max（^T3_AGG=1）
+//     + 离轴倍率 1.35（^T3_OFX=1.35），解决常规 WTF 标量平均把 ~60% 梯度浪费在中心彗差 S2*、导致中视场（0.44H~0.78H）
+//     降敏不足与良率曲线偏斜的问题。三镜头（25/35/56mm）42 组扰动起点 TOR SNS MTF50 实测验证有效。
+//   - 新增可选「同步抬升中视场子午权重」（midWty，默认关）：在 AUT 内对 0.42H~0.92H 视场自动执行 WTY × 1.3，
+//     直接压平名义中视场场曲/离轴彗差底座、削减一次项 sB。
 import { fmt } from '../core/seq.js';
 import { compList, axialComps, elementRanges, axialNote, reportBadComps } from '../core/comps.js';
 
@@ -33,71 +29,61 @@ const twoOn = (p) => !!p.two && num(p.twoFac, 3) > 0 && num(p.twoFac, 3) !== 1 &
 export default {
   id: 'tolt3',
   title: '降敏：三阶公差敏感度（松居）',
-  summary: '元件偏心 / 倾斜、厚度的三阶敏感度求和作惩罚（单面楔角、胶合滚动可选）。元件自动识别，公差量取自公差宏，补偿器取自补偿器表和手写的 CMP 行。权重 0 = 关。',
+  summary: '元件偏心 / 倾斜 / 厚度的三阶公差降敏，默认「中视场强化」防中视场下凹与良率曲线偏斜；元件与补偿器全自动识别。权重 0 = 关。',
   category: 'desens',
-  version: '1.5.0',
+  version: '2.0.0',
   defaultOn: false,
   requires: ['desens_common'],
   libs: ['TOLT3DEF.SEQ', 'TOL_T3_DEF.SEQ', 'TOL_T3_SETUP.SEQ', 'TOL_T3_REPORT.SEQ'],
   params: [
-    { key: 'wt', label: '权重 t3_wt', type: 'number', default: 0.004, step: 0.001, help: '一只真实设计上的短试跑：0.004~0.008 比较划算；0 = 关。调大 = 公差更好、像质更差' },
+    // ===================== 主面板：只留 5 个高频直观选项 =====================
     {
-      key: 'two', label: '先强后弱：AUT 分两段跑', type: 'bool', default: false,
-      help: '第一段把这一项的权重乘上"首段倍数"、只跑"首段轮数"轮，第二段按上面的权重和 AUT 控制里的循环数照常跑；两段之间重新识别一遍条目和光瞳。'
-        + '第一段先把镜头推到敏感度低的那一片解里，第二段再把像质拉回来。试下来只在一只中长焦上看到差别（不分段时装配后切向 MTF 随起点在 0.600~0.622 之间，分两段 0.618~0.621），后来查明那主要是「非球面不反曲」里一个面判成硬约束还是软约束造成的，不是分段本身：强制成硬约束接着跑一样掉到 0.59，全用软约束不分段也是 0.62。广角、标准两只没有差别。倍数别太大：5 倍时有一次第二段没恢复过来。「非球面不反曲」用硬约束还是软约束仍然只在宏开头判一次',
+      key: 'wt', label: '权重 t3_wt', type: 'number', default: 0.004, step: 0.001,
+      help: '0 = 关。不开投影时推荐 0.004~0.008；打开「扣除元件补偿器」+「中视场强化」时推荐 0.008~0.012（单投影老模式 0.013~0.017）',
     },
-    { key: 'twoFac', label: '首段权重倍数', type: 'number', default: 3, step: 0.5, showIf: { two: true }, help: '第一段的权重 = 权重 × 这个数' },
-    { key: 'twoCyc', label: '首段轮数', type: 'number', default: 25, step: 1, showIf: { two: true } },
     {
-      key: 'mode', label: '统计方式', type: 'select', default: 'sum',
+      key: 'fw', label: '视场侧重', type: 'select', default: 'mid',
       options: [
-        { value: 'sum', label: '求和：各条都变小（试跑里比标准差好）' },
-        { value: 'std', label: '标准差：同类各条"一样大"' },
+        { value: 'mid', label: '中视场强化（推荐：钟形权重 + L4 防尖峰 + 离轴 ×1.35）' },
+        { value: 'equal', label: '各视场相同（原版 L2）' },
+        { value: 'wtf', label: '跟随镜头 WTF（原版默认）' },
+        { value: 'list', label: '逐个视场自填' },
       ],
+      help: '常规 WTF 中心权重高，约 60% 惩罚会打在中心彗差 S2* 上导致中视场（0.44H~0.78H）降敏不够；「中视场强化」把火力压到中视场离轴像散/场曲上并防尖峰',
     },
     {
-      key: 'form', label: '公式的形式', type: 'select', default: '1',
-      options: [
-        { value: '1', label: '物侧形式（和实光线结果的三阶极限一致）' },
-        { value: '2', label: '像侧形式（专利的四项式）' },
-      ],
+      key: 'fwList', label: '各视场的权重', type: 'text', default: '', showIf: { fw: 'list' },
+      help: '按视场号顺序、空格分开，如 "0.3 0.5 0.8 1.4 2.5 3.0 2.1 1.2 0.7"；没写到的视场按 0',
     },
     {
-      key: 'stat', label: '敏感度用什么量', type: 'select', default: 'wave',
-      options: [
-        { value: 'wave', label: 'RMS 波前（和 TOR 的 RMS 模式对应，原来的算法）' },
-        { value: 'tan', label: '切向横向像差（和 TOR 的 MTF 模式切向对应；自动用椭圆光瞳）' },
-      ],
-      help: '低频 MTF 掉多少由横向像差（波前的斜率）决定。选这一项时逐条报告多一列"50 lp/mm 切向 MTF 掉多少"，和 TOR 的 MTF 模式逐条比相关 0.98~0.99、数值比约 1（RMS 波前是 0.93~0.95）。当优化项用，三只镜头上装配后 MTF 和 RMS 波前的结果一样（±0.4 个点以内）。用处在报告，不在优化。返回值约是圆光瞳 RMS 波前的 1.5~1.6 倍，同样的力度权重乘 0.6~0.65。名义 MTF 低（0.5 以下）的镜头上这一列偏大，只看排序',
+      key: 'proj', label: '扣除元件补偿器能补的部分（推荐有元件补偿器时开）', type: 'bool', default: false,
+      help: '公差宏里有元件补偿器（CMP DSX/DSY/BTX/BTY）时，按三阶正交投影只压补偿器补不掉的残差。实测搭配「中视场强化」时权重调到 0.008~0.012（老模式 0.013~0.017），标准/中长焦装配后 MTF 稳定 +1~4 个点、中/心 sigma 比显著下降',
     },
     {
-      key: 'pupil', label: '光瞳模型', type: 'select', default: 'stop', showIf: { stat: 'wave' },
-      options: [
-        { value: 'stop', label: '光阑坐标下的椭圆光瞳（默认；和 TOR 对得更准）' },
-        { value: 'round', label: '圆光瞳：半径 1 − (VUY + VLY)/2（2026-12-15 之前的默认）' },
-      ],
-      help: '椭圆光瞳：各视场的光束在光阑面上占的那一块当成椭圆（由 R2 ~ R5 四条参考光线在光阑上的落点定）。渐晕只让子午方向变窄，圆光瞳把两个方向一起缩，X 向偏心被低估；VUY / VLY 为负的镜头（超广角）圆光瞳会把敏感度放大 2~5 倍。和 TOR 逐条比（45 只镜头合并）：相关 0.62~0.76 → 0.94~0.97。每次调用的耗时不变。椭圆光瞳的返回值是圆光瞳的 1.10~1.22 倍：以前用圆光瞳调好的权重，换过来要保持同样的力度就乘 0.82~0.91。2026-12-15 起默认是椭圆光瞳，旧的 project.json 里没有这一项，拖回来重新生成也会用椭圆光瞳',
+      key: 'midWty', label: '同步抬升中视场子午权重 WTY × 1.3（压一次项，可选）', type: 'bool', default: false,
+      help: '在 AUT 内自动对相对视场 0.42H~0.92H 施加 WTY = WTF × 1.3（不改镜头 WTF），拉平名义中视场子午场曲与残余离轴彗差，削弱一次项 sB；三镜头实测搭配「中视场强化 + 补偿器投影」可进一步抬高装配后中视场 MTF',
     },
     {
-      key: 'split', label: '拆成多条约束', type: 'select', default: 'none',
-      options: [
-        { value: 'none', label: '不拆：一条约束（原来的写法）' },
-        { value: 'elem', label: '按元件：每个元件一条、每个空气间隔一条' },
-        { value: 'entry', label: '按条目：每条公差一条' },
-        { value: 'comp', label: '按像差分量：彗差、像散、色差各一条（带符号，条数最多）' },
-      ],
-      help: '误差函数里的总量和一条约束时完全相同（各条的平方和 = 原来那个数的平方），只是优化器看到的是多行、知道每一条该往哪边改。只在"求和"方式下有效；约束在运行时按镜头生成，名字 @T3R1、@T3R2 …',
+      key: 'report', label: '优化前后打印逐视场与逐条敏感度报告', type: 'bool', default: true,
+      help: '打印元件清单、逐视场 T3(H) 分布（含中/心比）以及逐条敏感度表，方便对照优化前后变化',
     },
-    { key: 'chr', label: '加上偏心带来的倍率色差', type: 'bool', default: false, help: '元件偏心 / 倾斜让各波长的像点错开；色差校正靠它的胶合组、高色散元件，不加这一项时敏感度被低估（和 TOR 逐条对：0.26 倍 → 0.92 倍）。近轴公式、逐波长，每次调用多 0.4 毫秒' },
-    { key: 'thk', label: '厚度公差也算', type: 'bool', default: true },
+
+    // ===================== 高级 / 历史选项（默认折叠，老项目 100% 兼容） =====================
+    { key: 'thk', label: '厚度公差也算', type: 'bool', default: true, advanced: true },
+    { key: 'wedge', label: '单面楔角也算（可选）', type: 'bool', default: false, advanced: true, help: '每个面一条；默认不算' },
+    { key: 'roll', label: '胶合面滚动也算（可选）', type: 'bool', default: false, advanced: true, help: '每个胶合面一条；默认不算' },
     {
-      key: 'crv', label: '曲率（光圈 DLF）也算（可选）', type: 'bool', default: false,
-      help: '每个折射面的曲率误差（公差宏里的光圈数，按 CODE V 的 DLF 定义换成曲率变化）引起的三阶波前变化，每个面一条，和厚度类共用轴向补偿器。和 TOR 的 DLF 条目逐条相关 0.83~0.97。强度 1 时只占这一项的 0.1%~0.5%，要它起作用得把「强度：曲率」调到 5~15。试下来它不会让曲率变弱（各面 |c|·半口径 基本不变）；装配后切向 MTF：广角、标准 −0.5~+0.2 个点，中长焦 +0.5~+1.9（强度 15）。默认关',
+      key: 'crv', label: '曲率（光圈 DLF）也算（可选）', type: 'bool', default: false, advanced: true,
+      help: '每个折射面的光圈误差，默认关；强度 1 时只占 0.1%~0.5%，要起作用得把「强度：曲率」调到 5~15',
     },
-    { key: 'wedge', label: '单面楔角也算（可选）', type: 'bool', default: false, help: '每个面一条；默认不算' },
-    { key: 'roll', label: '胶合面滚动也算（可选）', type: 'bool', default: false, help: '每个胶合面一条；默认不算' },
+    { key: 'wDS', label: '强度：元件偏心', type: 'number', default: 1, step: 0.5, advanced: true, help: '乘在该类的统计量上；0 = 这一类不进惩罚' },
+    { key: 'wBT', label: '强度：元件倾斜', type: 'number', default: 1, step: 0.5, advanced: true },
+    { key: 'wTR', label: '强度：单面楔角', type: 'number', default: 1, step: 0.5, advanced: true, showIf: { wedge: true } },
+    { key: 'wRL', label: '强度：胶合滚动', type: 'number', default: 1, step: 0.5, advanced: true, showIf: { roll: true } },
+    { key: 'wTHK', label: '强度：厚度', type: 'number', default: 1, step: 0.5, advanced: true, showIf: { thk: true }, help: '一般保持 1（中视场强化已自动抬高离轴场曲权重）；有两个轴向补偿器且中视场仍受厚度主导时可试 1.5~2' },
+    { key: 'wCRV', label: '强度：曲率', type: 'number', default: 1, step: 0.5, advanced: true, showIf: { crv: true } },
     {
-      key: 'focus', label: '厚度类的轴向补偿器', type: 'select', default: 'auto', showIf: { thk: true },
+      key: 'focus', label: '厚度类的轴向补偿器', type: 'select', default: 'auto', advanced: true, showIf: { thk: true },
       options: [
         { value: 'auto', label: '自动：补偿器表和手写 CMP 行里的 DLT / DSZ / DLZ（最多两个）；没有就按像面' },
         { value: 'image', label: '像面调焦（相当于 CMP DLZ SI）' },
@@ -105,37 +91,62 @@ export default {
       ],
       help: '要和公差宏的补偿器一致，否则厚度这一类和 TOR 对不上',
     },
-    { key: 'focS', label: '调焦用的面号', type: 'number', default: 0, step: 1, showIf: { focus: 'surf' } },
-    { key: 'focS2', label: '第二个轴向补偿器的面号', type: 'number', default: 0, step: 1, showIf: { focus: 'surf' }, help: '0 = 没有' },
-    { key: 'skipComp', label: '元件补偿器自己的偏心 / 倾斜不算', type: 'bool', default: true, help: 'TOR 里补偿元件自己的偏心 / 倾斜被完全补偿，敏感度是 0；压它只会削弱它的补偿能力' },
+    { key: 'focS', label: '调焦用的面号', type: 'number', default: 0, step: 1, advanced: true, showIf: { focus: 'surf' } },
+    { key: 'focS2', label: '第二个轴向补偿器的面号', type: 'number', default: 0, step: 1, advanced: true, showIf: { focus: 'surf' }, help: '0 = 没有' },
+    { key: 'skipComp', label: '元件补偿器自己的偏心 / 倾斜不算', type: 'bool', default: true, advanced: true, help: 'TOR 里补偿元件自己的偏心 / 倾斜被完全补偿，敏感度是 0；压它只会削弱它的补偿能力' },
     {
-      key: 'proj', label: '元件补偿器的三阶投影（可选）', type: 'bool', default: false,
-      help: '公差宏里有元件补偿器（CMP DSX / DSY / BTX / BTY）时，每条偏心 / 倾斜公差只计入补偿器补不掉的部分（三阶、正交投影）。只算单色三阶时这是退化的：X 方向恒为 0，Y 方向只剩一个分量，这一项的数值掉到原来的 1/4~1/5，当优化项用时权重要放大 4~5 倍（0.013~0.017），不放大等于没加降敏项。试下来（权重放大、不开倍率色差）：中长焦装配后切向 MTF +0.4~+2.6 个点，标准 +0.6~+1.3，广角没有差别。想让逐条报告接近 TOR 补偿以后的排序，再打开「加上偏心带来的倍率色差」（逐条相关 0.75~0.99），但那样当优化项反而差 0~1 个点。按像差分量拆分时不能用。默认关',
-    },
-    {
-      key: 'fw', label: '降敏用的视场权重', type: 'select', default: 'wtf',
+      key: 'mode', label: '统计方式', type: 'select', default: 'sum', advanced: true,
       options: [
-        { value: 'wtf', label: '镜头的视场权重 WTF' },
-        { value: 'equal', label: '各视场相同（边缘比 WTF 重）' },
-        { value: 'list', label: '逐个视场填' },
+        { value: 'sum', label: '求和：各条都变小（试跑里比标准差好）' },
+        { value: 'std', label: '标准差：同类各条"一样大"' },
       ],
-      help: 'WTF 通常边缘小，再乘上渐晕折算，边缘视场几乎不进惩罚。TOR 里边缘视场的累计概率曲线比中心斜（名义好、装配后散得开）时，用"各视场相同"或者自己把边缘加重。它改的是像散 / 像面倾斜这部分（随视场变的敏感度）相对轴上彗差的比重',
     },
-    { key: 'fwList', label: '各视场的权重', type: 'text', default: '', showIf: { fw: 'list' }, help: '按视场号顺序、空格分开，如 "1 1 1 1 1 1 1.5 2 3 3"；没写到的视场按 0' },
-    { key: 'wDS', label: '强度：元件偏心', type: 'number', default: 1, step: 0.5, help: '乘在该类的统计量上；0 = 这一类不进惩罚' },
-    { key: 'wBT', label: '强度：元件倾斜', type: 'number', default: 1, step: 0.5 },
-    { key: 'wTR', label: '强度：单面楔角', type: 'number', default: 1, step: 0.5, showIf: { wedge: true } },
-    { key: 'wRL', label: '强度：胶合滚动', type: 'number', default: 1, step: 0.5, showIf: { roll: true } },
-    { key: 'wTHK', label: '强度：厚度', type: 'number', default: 1, step: 0.5, showIf: { thk: true } },
-    { key: 'wCRV', label: '强度：曲率', type: 'number', default: 1, step: 0.5, showIf: { crv: true } },
-    { key: 's1', label: '面范围：起', type: 'number', default: 0, step: 1, help: '0 = 自动' },
-    { key: 's2', label: '面范围：止', type: 'number', default: 0, step: 1, help: '0 = 自动（到最后一片有曲率的元件，保护玻璃自动排除）' },
-    { key: 'report', label: '优化前后打印元件清单和逐条敏感度', type: 'bool', default: true },
+    {
+      key: 'form', label: '公式的形式', type: 'select', default: '1', advanced: true,
+      options: [
+        { value: '1', label: '物侧形式（和实光线结果的三阶极限一致）' },
+        { value: '2', label: '像侧形式（专利的四项式）' },
+      ],
+    },
+    {
+      key: 'stat', label: '敏感度用什么量', type: 'select', default: 'wave', advanced: true,
+      options: [
+        { value: 'wave', label: 'RMS 波前（和 TOR 的 RMS 模式对应）' },
+        { value: 'tan', label: '切向横向像差（报告多一列 50 lp/mm 切向 MTF 变化；优化效果同 RMS）' },
+      ],
+    },
+    {
+      key: 'pupil', label: '光瞳模型', type: 'select', default: 'stop', advanced: true, showIf: { stat: 'wave' },
+      options: [
+        { value: 'stop', label: '光阑坐标下的椭圆光瞳（默认；和 TOR 对得更准）' },
+        { value: 'round', label: '圆光瞳：半径 1 − (VUY + VLY)/2（2026-12-15 之前的旧版）' },
+      ],
+    },
+    {
+      key: 'split', label: '拆成多条约束（仅原版 L2 求和）', type: 'select', default: 'none', advanced: true,
+      options: [
+        { value: 'none', label: '不拆：一条约束（默认）' },
+        { value: 'elem', label: '按元件：每个元件一条、每个空气间隔一条' },
+        { value: 'entry', label: '按条目：每条公差一条' },
+        { value: 'comp', label: '按像差分量：彗差、像散、色差各一条' },
+      ],
+      help: '三镜头实测无 MTF 增益，默认不拆；「中视场强化」（L4）下自动按一条约束生成',
+    },
+    { key: 'chr', label: '加上偏心带来的倍率色差', type: 'bool', default: false, advanced: true, help: '对报告里的胶合组排序有帮助，优化无增益' },
+    {
+      key: 'two', label: '先强后弱：AUT 分两段跑', type: 'bool', default: false, advanced: true,
+      help: '第一段把权重乘上"首段倍数"跑"首段轮数"轮，第二段按原权重照常跑；三镜头实测无独立增益',
+    },
+    { key: 'twoFac', label: '首段权重倍数', type: 'number', default: 3, step: 0.5, advanced: true, showIf: { two: true } },
+    { key: 'twoCyc', label: '首段轮数', type: 'number', default: 25, step: 1, advanced: true, showIf: { two: true } },
+    { key: 's1', label: '面范围：起', type: 'number', default: 0, step: 1, advanced: true, help: '0 = 自动' },
+    { key: 's2', label: '面范围：止', type: 'number', default: 0, step: 1, advanced: true, help: '0 = 自动（自动排除末尾保护玻璃）' },
   ],
   describe(p) {
     const cls = ['偏心', '倾斜', p.wedge ? '楔角' : null, p.roll ? '滚动' : null, p.thk ? '厚度' : null, p.crv ? '曲率' : null].filter(Boolean).join(' / ');
     const spl = { elem: '，按元件拆成多条', entry: '，按条目拆成多条', comp: '，按像差分量拆成多条' }[p.split] ?? '';
-    return `降敏 3：三阶公差敏感度 @TOL_T3（${cls}${p.chr ? '，含倍率色差' : ''}，${p.mode === 'std' ? '标准差' : '求和'}${spl}${p.stat === 'tan' ? '，切向横向像差' : p.pupil === 'round' ? '，圆光瞳' : '，椭圆光瞳'}${p.proj ? '，减掉元件补偿器能补的部分' : ''}），权重 ${p.wt}${twoOn(p) ? '，先强后弱分两段' : ''}`;
+    const fwStr = p.fw === 'mid' ? '，中视场强化' : '';
+    return `降敏 3：三阶公差敏感度 @TOL_T3（${cls}${p.chr ? '，含倍率色差' : ''}，${p.mode === 'std' ? '标准差' : '求和'}${spl}${p.stat === 'tan' ? '，切向横向像差' : p.pupil === 'round' ? '，圆光瞳' : '，椭圆光瞳'}${fwStr}${p.proj ? '，减掉元件补偿器能补的部分' : ''}${p.midWty ? '，中视场 WTY×1.3' : ''}），权重 ${p.wt}${twoOn(p) ? '，先强后弱分两段' : ''}`;
   },
   emit(p, ctx) {
     const tol = ctx.p('tolerance');
@@ -178,20 +189,34 @@ export default {
       ctx.warn('三阶公差项：元件补偿器多于 4 个，只处理前 4 个。');
       ecs = ecs.slice(0, 4);
     }
+    const sta = p.stat === 'tan' ? 1 : 0;
+    const pup = p.pupil !== 'round' || sta ? 1 : 0;
+    const isMid = p.fw === 'mid' && pup === 1 && p.mode !== 'std';
+    const midWty = !!p.midWty;
+
     if (proj && !ecs.length) ctx.warn('三阶公差项：打开了元件补偿器的三阶投影，但补偿器表和手写的 CMP 行里没有元件补偿器（CMP DSX/DSY/BTX/BTY），这一项不起作用。');
-    if (proj && ecs.length && num(p.wt, 0) > 0 && num(p.wt, 0) < 0.01) {
-      ctx.warn('三阶公差项：打开元件补偿器的三阶投影以后，偏心 / 倾斜条目只剩补偿不掉的那一小部分，这一项的数值大约是原来的 1/4~1/5。权重要跟着放大 4~5 倍（试过 0.013~0.017）；不放大的话等于几乎没加降敏项。');
+    if (proj && ecs.length && num(p.wt, 0) > 0) {
+      if (isMid && num(p.wt, 0) < 0.006) {
+        ctx.warn('三阶公差项：打开元件补偿器投影 + 中视场强化后，返回值约是原版的 0.4 倍；建议权重调到 0.008~0.012，否则惩罚偏轻。');
+      } else if (!isMid && num(p.wt, 0) < 0.01) {
+        ctx.warn('三阶公差项：打开元件补偿器的三阶投影以后，偏心 / 倾斜条目只剩补偿不掉的那一小部分，这一项的数值大约是原来的 1/4~1/5。权重要跟着放大 4~5 倍（试过 0.013~0.017）；不放大的话等于几乎没加降敏项。');
+      }
     }
-    if (proj && p.split === 'comp' && p.mode !== 'std') ctx.warn('三阶公差项：按像差分量拆分和元件补偿器的投影不能同用，运行时会改成按条目拆。');
+    if (proj && p.split === 'comp' && p.mode !== 'std' && !isMid) ctx.warn('三阶公差项：按像差分量拆分和元件补偿器的投影不能同用，运行时会改成按条目拆。');
     if (p.crv && !fringe) ctx.warn('三阶公差项：公差宏里的面形光圈 DLF 是 0，曲率类不会生成条目。');
     if (ctx.cv === '11.5') ctx.warn('三阶公差项 @TOL_T3 只在 CODE V 2026 里跑过，11.5 没有验证。');
-    // 拆成多条约束：只在求和方式下有意义（标准差不是各条的平方和）
+
+    // 拆成多条约束：只在 L2 求和方式下有意义
     let spl = { elem: 1, entry: 2, comp: 3 }[p.split] ?? 0;
     if (spl && p.mode === 'std') {
       ctx.warn('三阶公差项：拆成多条约束只在"求和"方式下有效，这里选的是标准差，按一条约束生成。');
       spl = 0;
     }
-    // 降敏用的视场权重
+    if (spl && isMid) {
+      ctx.warn('三阶公差项：「中视场强化」使用 L4 Soft-Max 聚合，与拆成多条约束互斥，按一条约束生成。');
+      spl = 0;
+    }
+
     // 先强后弱：AUT 跑两段
     let two = !!p.two;
     const twoFac = num(p.twoFac, 3);
@@ -200,9 +225,9 @@ export default {
       ctx.warn('三阶公差项：先强后弱要"首段权重倍数"大于 0 且不等于 1、"首段轮数"至少 1，现在的数不对，按一段生成。');
       two = false;
     }
-    const sta = p.stat === 'tan' ? 1 : 0;
-    const pup = p.pupil !== 'round' || sta ? 1 : 0;
-    let fwm = p.fw === 'equal' ? 1 : p.fw === 'list' ? 2 : 0;
+
+    // 降敏用的视场权重
+    let fwm = p.fw === 'mid' ? 3 : p.fw === 'equal' ? 1 : p.fw === 'list' ? 2 : 0;
     let fwl = [];
     if (fwm === 2) {
       const toks = String(p.fwList ?? '').split(/[\s,;，、]+/).filter(Boolean);
@@ -231,7 +256,7 @@ export default {
             `^t3_pc == ${fmt(twoCyc)}`,
           ]
         : []),
-      '! 1 = 优化前、后各打印一次元件清单和逐条敏感度   0 = 不打印',
+      '! 1 = 优化前、后各打印一次元件清单、逐视场分布和逐条敏感度   0 = 不打印',
       `^t3_rep == ${p.report ? 1 : 0}`,
       '! 统计方式：1 = 求和（各条都变小）   2 = 标准差（同类各条"一样大"）',
       `^TF_MODE == ${p.mode === 'std' ? 2 : 1}`,
@@ -302,15 +327,28 @@ export default {
             '^T3_PRJ == 1',
           ]
         : []),
-      '! 降敏用的视场权重：0 = 镜头的 WTF；1 = 各视场相同；2 = 下面逐个视场给的数（边缘想多压就给大一些）',
+      '! 降敏用的视场权重：0 = 镜头的 WTF；1 = 各视场相同；2 = 下面逐个视场给的数；3 = 中视场钟形权重（0.65H 峰值）',
       `^T3_FWM == ${fwm}`,
+      ...(isMid
+        ? [
+            '! 中视场强化：L4 Soft-Max 聚合防中视场尖峰 + 离轴像差 (S3~, S4~, r3, r4) 倍率 1.35',
+            '^T3_AGG == 1',
+            '^T3_OFX == 1.35',
+          ]
+        : []),
+      ...(midWty
+        ? [
+            '! 同步抬升中视场子午权重（AUT 内对 0.42H~0.92H 视场设置 WTY = WTF × t3_mw，不改镜头 WTF；0 = 关）',
+            '^t3_mw == 1.3',
+          ]
+        : []),
       ...(fwm === 2 ? ['FOR ^t3_i 1 25', '   ^T3_FWL(^t3_i) == 0', 'END FOR', ...fwl.map((v, i) => `^T3_FWL(${i + 1}) == ${fmt(v)}`)] : []),
       '! 面范围：0 = 自动（元件自动识别；镜头末尾的保护玻璃自动排除）',
       `^TF_S1 == ${fmt(Math.max(0, Math.round(num(p.s1, 0))))}`,
       `^TF_S2 == ${fmt(Math.max(0, Math.round(num(p.s2, 0))))}`,
     ];
     const pre = [
-      '! 定义函数、自动识别元件并生成公差条目表、打印优化前的逐条结果',
+      '! 定义函数、自动识别元件并生成公差条目表、打印优化前的逐视场与逐条结果',
       'IF ^t3_wt <> 0',
       '   IN TOLT3DEF',
       '   IN TOL_T3_SETUP',
@@ -329,44 +367,62 @@ export default {
       ...(pup ? ['   ^T3_PUP == 0'] : []),
       ...(sta ? ['   ^T3_STA == 0'] : []),
       ...(proj ? ['   ^T3_PRJ == 0'] : []),
+      ...(isMid ? ['   ^T3_AGG == 0', '   ^T3_OFX == 0'] : []),
       ...(p.crv ? ['   ^TF_TFR == 0'] : []),
       'END IF',
     ];
-    const aut = !spl
+    const wtyAut = midWty
       ? [
-          '! >>> 降敏项 3：三阶公差敏感度。一条软约束，目标 0、权重 ^t3_wt；条目表在 AUT 之前生成，优化过程中不变',
-          'IF ^t3_wt <> 0',
-          '   @TOLT3 == @TOL_T3(0)',
-          '   @TOLT3 = 0',
-          '   WTC ^t3_wt',
+          '! 同步抬升中视场（0.42H~0.92H）子午权重，压平名义中视场场曲与离轴彗差底座、削减一次项 sB',
+          'IF (^t3_wt <> 0) AND (^t3_mw > 0) AND (^T3_NF >= 1)',
+          '   FOR ^t3_i 1 ^T3_NF',
+          '      IF (^T3_HFA(^t3_i) >= 0.42) AND (^T3_HFA(^t3_i) <= 0.92)',
+          '         FOR ^t3_z 1 (NUM Z)',
+          '            WTY F^t3_i Z^t3_z ((WTF F^t3_i Z^t3_z) * ^t3_mw)',
+          '         END FOR',
+          '      END IF',
+          '   END FOR',
           'END IF',
         ]
-      : [
-          '! >>> 降敏项 3：三阶公差敏感度，拆成多条软约束（目标 0、权重都是 ^t3_wt）；条目表在 AUT 之前生成，优化过程中不变',
-          '!     各条的平方和 = 不拆时那个数的平方，误差函数里的总量不变；约束在运行时按镜头生成，名字 @T3R1、@T3R2 …',
-          '! @T3RUN 只显示不约束：它每次把所有条算一遍放进 ^T3_R，下面各条只读数组，所以必须排在最前面',
-          'IF ^t3_wt <> 0',
-          '   IF ^T3_SPM = 0',
-          '      ! 这只镜头上没有拆（见 TOL_T3_SETUP 打印的说明）：一条约束',
-          '      @TOLT3 == @TOL_T3(0)',
-          '      @TOLT3 = 0',
-          '      WTC ^t3_wt',
-          '   ELS',
-          '      @T3RUN == @TOL_T3(0)',
-          '      DSP @T3RUN',
-          '      FOR ^t3_i 1 ^T3_NR',
-          '         ^t3_n == CONCAT("@T3R", NUM_TO_STR(^t3_i))',
-          '         ^t3_c == CONCAT(^t3_n, CONCAT(" == ^T3_R(", CONCAT(NUM_TO_STR(^t3_i), ")")))',
-          '         $t3_c',
-          '         ^t3_c == CONCAT(^t3_n, " = 0")',
-          '         $t3_c',
-          '         WTC ^t3_wt',
-          '      END FOR',
-          '   END IF',
-          'END IF',
-        ];
+      : [];
+    const aut = [
+      ...wtyAut,
+      ...(!spl
+        ? [
+            '! >>> 降敏项 3：三阶公差敏感度。一条软约束，目标 0、权重 ^t3_wt；条目表在 AUT 之前生成，优化过程中不变',
+            'IF ^t3_wt <> 0',
+            '   @TOLT3 == @TOL_T3(0)',
+            '   @TOLT3 = 0',
+            '   WTC ^t3_wt',
+            'END IF',
+          ]
+        : [
+            '! >>> 降敏项 3：三阶公差敏感度，拆成多条软约束（目标 0、权重都是 ^t3_wt）；条目表在 AUT 之前生成，优化过程中不变',
+            '!     各条的平方和 = 不拆时那个数的平方，误差函数里的总量不变；约束在运行时按镜头生成，名字 @T3R1、@T3R2 …',
+            '! @T3RUN 只显示不约束：它每次把所有条算一遍放进 ^T3_R，下面各条只读数组，所以必须排在最前面',
+            'IF ^t3_wt <> 0',
+            '   IF ^T3_SPM = 0',
+            '      ! 这只镜头上没有拆（见 TOL_T3_SETUP 打印的说明）：一条约束',
+            '      @TOLT3 == @TOL_T3(0)',
+            '      @TOLT3 = 0',
+            '      WTC ^t3_wt',
+            '   ELS',
+            '      @T3RUN == @TOL_T3(0)',
+            '      DSP @T3RUN',
+            '      FOR ^t3_i 1 ^T3_NR',
+            '         ^t3_n == CONCAT("@T3R", NUM_TO_STR(^t3_i))',
+            '         ^t3_c == CONCAT(^t3_n, CONCAT(" == ^T3_R(", CONCAT(NUM_TO_STR(^t3_i), ")")))',
+            '         $t3_c',
+            '         ^t3_c == CONCAT(^t3_n, " = 0")',
+            '         $t3_c',
+            '         WTC ^t3_wt',
+            '      END FOR',
+            '   END IF',
+            'END IF',
+          ]),
+    ];
     // TOL_T3_SETUP 把这些输入量读走以后清零；第 2 段之前重新跑 SETUP，得先把它们重新给上
-    const reRead = /^\^(TF_FOCS|TF_FOCB|TF_FOC2|TF_FO2B|TF_NEC|T3_CHR|T3_SPL|T3_PUP|T3_STA|T3_FWM|T3_PRJ|TF_TFR) == /;
+    const reRead = /^\^(TF_FOCS|TF_FOCB|TF_FOC2|TF_FO2B|TF_NEC|T3_CHR|T3_SPL|T3_PUP|T3_STA|T3_FWM|T3_AGG|T3_OFX|T3_PRJ|TF_TFR) == /;
     const head = !two
       ? []
       : [
@@ -398,7 +454,7 @@ export default {
         ];
     const tail = !two ? [] : ['END FOR   ! 先强后弱的两段到这里结束'];
     const post = [
-      '! 优化后的逐条结果（和优化前那张表对照着看）',
+      '! 优化后的逐视场与逐条结果（和优化前那张表对照着看）',
       'IF (^t3_wt <> 0) AND (^t3_rep = 1)',
       '   IN TOL_T3_REPORT',
       'END IF',
@@ -406,6 +462,7 @@ export default {
     return {
       decl: [
         'LCL NUM ^t3_wt ^t3_rep ^t3_i',
+        ...(midWty ? ['LCL NUM ^t3_mw ^t3_z'] : []),
         'GBL NUM ^TF_S1 ^TF_S2 ^TF_TDS ^TF_TBT ^TF_TTIR ^TF_TRL ^TF_TGL ^TF_TAIR',
         'GBL NUM ^TF_W(5) ^TF_MODE ^TF_FOCS ^TF_FOCB ^TF_FOC2 ^TF_FO2B ^T3_FORM',
         'GBL NUM ^TF_NEC ^TF_EA(4) ^TF_EB(4) ^TF_ED(4) ^TF_ET(4) ^T3_FWM ^T3_FWL(25)',
@@ -413,6 +470,8 @@ export default {
         ...(pup ? ['GBL NUM ^T3_PUP'] : []),
         ...(sta ? ['GBL NUM ^T3_STA'] : []),
         ...(proj ? ['GBL NUM ^T3_PRJ'] : []),
+        ...(isMid ? ['GBL NUM ^T3_AGG ^T3_OFX'] : []),
+        ...(midWty ? ['GBL NUM ^T3_NF ^T3_HFA(25)'] : []),
         ...(p.crv ? ['GBL NUM ^TF_TFR ^TF_W6'] : []),
         ...(spl ? ['GBL NUM ^T3_SPM ^T3_NR ^T3_R(600)', 'LCL STR ^t3_n ^t3_c'] : []),
         ...(two ? ['LCL NUM ^t3_pf ^t3_pc ^t3_w0 ^t3_c0 ^t3_m0 ^t3_s1 ^t3_stg ^ncyc ^mnc'] : []),

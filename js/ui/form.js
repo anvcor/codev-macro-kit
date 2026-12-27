@@ -408,9 +408,15 @@ export function createModuleList(root, app) {
 
     function updateVisibility() {
       const p = getP();
-      for (const row of body.querySelectorAll(':scope > .prms > .prm')) {
+      for (const row of body.querySelectorAll('.prms > .prm')) {
         const prm = params.find((x) => x.key === row.dataset.key);
         if (prm) row.hidden = !isVisible(prm, params, p);
+      }
+      const badge = body.querySelector('.adv-chg');
+      if (badge) {
+        const n = params.filter((x) => x.advanced && !sameVal(p[x.key], x.default)).length;
+        badge.textContent = n ? `（已改 ${n} 项）` : '';
+        badge.hidden = !n;
       }
     }
 
@@ -483,11 +489,27 @@ export function createModuleList(root, app) {
       const tools = (mod.tools || []).map((t) =>
         h('button', { type: 'button', class: 'tool', onclick: () => app.runTool(mod, t) }, t.label),
       );
+      const mainPrms = params.filter((x) => !x.advanced);
+      const advPrms = params.filter((x) => x.advanced);
+      const advBox = advPrms.length
+        ? h(
+            'details',
+            { class: 'adv' },
+            h(
+              'summary',
+              { class: 'adv-sum' },
+              h('span', {}, `高级 / 历史选项（${advPrms.length} 项，一般不用改）`),
+              h('span', { class: 'adv-chg', hidden: true }),
+            ),
+            h('div', { class: 'prms' }, advPrms.map(paramRow)),
+          )
+        : null;
       fill(
         body,
         h('p', { class: 'summary' }, mod.summary || ''),
         tools.length ? h('div', { class: 'tools' }, tools) : null,
-        h('div', { class: 'prms' }, params.map(paramRow)),
+        h('div', { class: 'prms' }, mainPrms.map(paramRow)),
+        advBox,
         h(
           'div',
           { class: 'mfoot' },

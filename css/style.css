@@ -164,6 +164,30 @@ textarea { resize: vertical; }
 .field-err { color: var(--err); font-size: 12px; min-height: 0; }
 .field-err:empty { display: none; }
 .help { color: var(--muted); font-size: 12px; margin-top: 2px; }
+details.adv {
+  margin-top: 10px;
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  background: var(--panel-2);
+  padding: 6px 10px;
+}
+details.adv[open] { padding-bottom: 10px; }
+details.adv > summary.adv-sum {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 12px;
+  user-select: none;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+details.adv > summary.adv-sum::-webkit-details-marker { display: none; }
+details.adv > summary.adv-sum::before { content: "▸"; font-size: 11px; transition: transform 0.15s; }
+details.adv[open] > summary.adv-sum::before { transform: rotate(90deg); }
+details.adv > summary.adv-sum:hover { color: var(--text); }
+details.adv .adv-chg { color: var(--accent); font-weight: 600; }
+details.adv > .prms { margin-top: 8px; }
 .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .stack { display: flex; flex-direction: column; gap: 4px; margin: 0 0 10px; }
 .note { border-radius: 5px; padding: 6px 10px; margin: 8px 0; border: 1px solid var(--border); }
