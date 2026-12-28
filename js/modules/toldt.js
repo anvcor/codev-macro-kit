@@ -79,7 +79,7 @@ export default {
     if (p.useComp !== false) {
       const { list, bad } = compList(ctx);
       reportBadComps(ctx, bad, '偏心 / 倾斜项');
-      ecs = elementRanges(list);
+      ecs = elementRanges(list, (w) => ctx.warn(`偏心 / 倾斜项：${w}`));
       if (ecs.length > 4) {
         ctx.warn('偏心 / 倾斜项：元件补偿器多于 4 个，只用前 4 个。');
         ecs = ecs.slice(0, 4);
@@ -124,6 +124,22 @@ export default {
     if (ctx.cv === '11.5') ctx.warn('偏心 / 倾斜项 @TOL_DT 只在 CODE V 2026 里跑过，11.5 没有验证。');
     const wl = Math.max(0, num(p.wl, 0));
     if (wl > 0 && p.useComp !== false && p.cmpm === 'lsq') ctx.warn('偏心 / 倾斜项：补偿量选了「只让二次项 A 最小」时函数不算一次项，「一次项的权重」不起作用；要罚一次项请选「和 TOR 一样」。');
+    if (ctx.on('tolt3') && num(p.wt, 0) > 0) {
+      const t3 = ctx.p('tolt3');
+      if (num(t3.wt, 0) > 0) {
+        const overlap =
+          (p.dec && num(p.wD, 1) > 0 && num(t3.wDS, 1) > 0) ||
+          (p.tilt && num(p.wT, 1) > 0 && num(t3.wBT, 1) > 0) ||
+          (p.wedge && num(p.wW, 1) > 0 && t3.wedge && num(t3.wTR, 1) > 0);
+        if (overlap) {
+          ctx.warn(
+            '偏心 / 倾斜项：与「三阶公差敏感度 @TOL_T3」同时开启且都在罚偏心 / 倾斜，会重复惩罚' +
+            (t3.proj ? '' : '（且 @TOL_T3 未开投影时不计元件补偿器，方向可能冲突）') +
+            '。建议只开其一；若分工联用（@TOL_DT 管实光线偏心/倾斜、@TOL_T3 只管厚度），请把 @TOL_T3 高级选项里的「强度：元件偏心 / 倾斜」设为 0，并重调权重配比。',
+          );
+        }
+      }
+    }
 
     const settings = [
       '! 权重，0 = 关闭。调大 = 偏心 / 倾斜更不敏感，名义像质更差',

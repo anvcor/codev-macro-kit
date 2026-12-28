@@ -257,7 +257,7 @@ export const CASES = [
       ['^t3_wt == 0.01', true], ['^T3_FWM == 3', true], ['^T3_AGG == 1', true], ['^T3_OFX == 1.35', true],
       ['^T3_PRJ == 1', true], ['^t3_mw == 1.3', true],
       ['WTY F^t3_i Z^t3_z ((WTF F^t3_i Z^t3_z) * ^t3_mw)', true],
-      ['^T3_NF', true], ['^T3_HFA(25)', true], ['，中视场 WTY×1.3', true],
+      ['^T3_NF', true], ['^T3_HIM(25)', true], ['，中视场 WTY×1.3', true],
       ['F10', false],
     ],
   },
@@ -724,6 +724,158 @@ export const CASES = [
     preset: 'e11',
     project: { name: 'T35VER', version: 3, macroPattern: '{name}_opt_v{ver}' },
     expect: [['T35VER_opt_v3.seq', true], ['版本 v3', true]],
+  },
+  {
+    // 耦合厚度补偿器（18E7 内对焦形式）：CMP DLT S18 C -0.875 + CMP DLT S21 0.875 等效为 DSZ S19..21
+    id: 'tol_coupled_dlt_18e7',
+    preset: 'e11',
+    project: { name: 'T18CPL', title: '18 F2.8' },
+    modules: {
+      tolt3: { on: true },
+      tolgl: { on: true },
+      tolerance: {
+        p: {
+          cmp: 'CMP DLT S18 C -0.875\nCMP DLT S21 0.875\nCMP DLT S2 0.6\nCMP DLT S10 0.6\nCMP DSX S14..16 0.35\nCMP DSY S14..16 0.35\nCMP BTX S1..9 0.035\nCMP BTY S1..9 0.035',
+        },
+      },
+    },
+    expect: [
+      ['^TF_FOCS == 19', true], ['^TF_FOCB == 21', true], ['^TF_FOC2 == 2', true], ['^TF_FO2B == 0', true],
+      ['^TG_FOCS == 19', true], ['^TG_FOCB == 21', true], ['^TG_FOC2 == 2', true], ['^TG_FO2B == 0', true],
+      ['^TF_NEC == 2', true], ['^TF_EA(1) == 14', true], ['^TF_EB(1) == 16', true], ['^TF_EA(2) == 1', true], ['^TF_EB(2) == 9', true],
+      ['由耦合 DLT S18 / S21 等效', true],
+    ],
+    expectFiles: {
+      'set_tol.seq': [
+        ['CMP DLT S18 C -0.875', true],
+        ['CMP DLT S21 0.875', true],
+        ['CMP DLT S2 0.6', true],
+        ['CMP DLT S10 0.6', true],
+      ],
+    },
+  },
+  {
+    // 相邻面耦合厚度补偿器：DLT S18 C -0.5 + DLT S19 0.5 → 单面移动 DSZ S19..19
+    id: 'tol_coupled_dlt_adjacent',
+    preset: 'e11',
+    project: { name: 'T18ADJ' },
+    modules: {
+      tolt3: { on: true },
+      tolerance: { p: { cmp: 'CMP DLT S18 C -0.5\nCMP DLT S19 0.5' } },
+    },
+    expect: [
+      ['^TF_FOCS == 19', true], ['^TF_FOCB == 19', true], ['^TF_FOC2 == 0', true], ['^TF_FO2B == 0', true],
+      ['由耦合 DLT S18 / S19 等效', true],
+    ],
+    expectFiles: { 'set_tol.seq': [['CMP DLT S18 C -0.5', true], ['CMP DLT S19 0.5', true]] },
+  },
+  {
+    // 非常规耦合 DLT（同号、不等幅、三行耦合）：降敏项跳过并警告，set_tol.seq 原样保留
+    id: 'tol_coupled_dlt_fallback',
+    preset: 'e11',
+    project: { name: 'T18FBK' },
+    modules: {
+      tolt3: { on: true },
+      tolerance: {
+        p: {
+          cmp: 'CMP DLT S18 C 0.5\nCMP DLT S21 0.5\nCMP DLT S2 C -0.5\nCMP DLT S3 0.6\nCMP DLT S5 C -0.5\nCMP DLT S6 C 0.2\nCMP DLT S7 0.3\nCMP DLT S10 0.4',
+        },
+      },
+    },
+    expect: [['^TF_FOCS == 10', true], ['^TF_FOCB == 0', true], ['^TF_FOC2 == 0', true]],
+    expectFiles: {
+      'set_tol.seq': [
+        ['CMP DLT S18 C 0.5', true],
+        ['CMP DLT S21 0.5', true],
+        ['CMP DLT S2 C -0.5', true],
+        ['CMP DLT S3 0.6', true],
+        ['CMP DLT S5 C -0.5', true],
+        ['CMP DLT S6 C 0.2', true],
+        ['CMP DLT S7 0.3', true],
+        ['CMP DLT S10 0.4', true],
+      ],
+    },
+    expectWarns: [
+      ['两行同号', true],
+      ['两行幅值不等', true],
+      ['超出两行同幅反号 DLT 范围', true],
+    ],
+  },
+  {
+    // 表里独立 DLT S18 与手写耦合组 DLT S18 C -0.5 / DLT S21 0.5 同时存在：去重不断链
+    id: 'tol_coupled_dedup_safe',
+    preset: 'e11',
+    project: { name: 'T18DDP' },
+    modules: {
+      tolt3: { on: true },
+      comp: { p: { rows: [{ on: true, kind: 'DLT', s1: '18', s2: '', note: '' }] } },
+      tolerance: { p: { cmp: 'CMP DLT S18 C -0.5\nCMP DLT S21 0.5' } },
+    },
+    expect: [['^TF_FOCS == 18', true], ['^TF_FOCB == 0', true], ['^TF_FOC2 == 19', true], ['^TF_FO2B == 21', true]],
+    expectFiles: {
+      'set_tol.seq': [
+        ['CMP DLT S18\r\n', true],
+        ['CMP DLT S18 C -0.5', true],
+        ['CMP DLT S21 0.5', true],
+      ],
+    },
+  },
+  {
+    // 广角全视场均衡模式：^T3_FWM == 4 + L2（不启 L4 / OFX），midWty 实像高下限降至 0.32
+    id: 'tolt3_wide_mode',
+    preset: 'e11',
+    project: { name: 'T18WID' },
+    modules: { tolt3: { on: true, p: { fw: 'wide', midWty: true } } },
+    expect: [
+      ['^T3_FWM == 4', true],
+      ['^T3_HIM(25)', true],
+      ['^T3_HIM(^t3_i) >= 0.32', true],
+      ['，广角均衡', true],
+      ['^T3_AGG', false],
+      ['^T3_OFX', false],
+    ],
+  },
+  {
+    // 多元件组补偿器在未开 proj 时给中性提醒；开启 proj 时不再触发该提醒
+    id: 'tolt3_multi_elem_warn',
+    preset: 'e11',
+    project: { name: 'T18MEW' },
+    modules: {
+      tolt3: { on: true, p: { proj: false } },
+      tolerance: { p: { cmp: 'CMP BTX S1..9 0.035\nCMP BTY S1..9 0.035' } },
+    },
+    expectWarns: [['跨多面/多元件的组补偿器（S1..9）', true]],
+  },
+  {
+    id: 'tolt3_multi_elem_proj_ok',
+    preset: 'e11',
+    project: { name: 'T18MEP' },
+    modules: {
+      tolt3: { on: true, p: { proj: true, wt: 0.01 } },
+      tolerance: { p: { cmp: 'CMP BTX S1..9 0.035\nCMP BTY S1..9 0.035' } },
+    },
+    expectWarns: [['跨多面/多元件的组补偿器', false]],
+  },
+  {
+    // toldt 与 tolt3 同时开启且均罚偏心/倾斜时提醒重复惩罚；分工清零 wDS/wBT 后不再报警
+    id: 'toldt_tolt3_overlap_warn',
+    preset: 'e11',
+    project: { name: 'T18OVL' },
+    modules: {
+      tolt3: { on: true },
+      toldt: { on: true },
+    },
+    expectWarns: [['会重复惩罚', true]],
+  },
+  {
+    id: 'toldt_tolt3_split_clean',
+    preset: 'e11',
+    project: { name: 'T18SPL' },
+    modules: {
+      tolt3: { on: true, p: { wDS: 0, wBT: 0 } },
+      toldt: { on: true },
+    },
+    expectWarns: [['会重复惩罚', false]],
   },
   {
     id: 'bad_name',

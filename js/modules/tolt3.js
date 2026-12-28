@@ -3,6 +3,10 @@
 // 特開平11-30746 / 30747 的偏心像差系数：元件偏心 / 倾斜引起的轴上彗差和像面倾斜，
 // 加上厚度引起的球差 / 彗差 / 像散 / 场曲变化，都由三阶像差系数和近轴光线算出，换算成 RMS 波前后合成一个数。
 //
+// v2.1.0（2026-12-28）：
+//   - 新增「广角全视场均衡」（fw = 'wide'，^T3_FWM=4，峰值 0.48 实像高宽钟形 + L2），解决 ≥40° 超广角受 tanθ 压缩与 L4 聚合导致内中视场（F2~F4）梯度失明；
+//   - midWty 改按实像高 ^T3_HIM 判定（wide 下限 0.32，其余 0.42），新增多元件组补偿器未开投影中性提醒；
+//   - 配合 comps.js 耦合 DLT 识别（如 CMP DLT S18 C -v + CMP DLT S21 +v → DSZ S19..21）与 TOL_T3_DEF 色差投影残差修复。
 // v2.0.0（2026-12-27）：
 //   - 界面大精简：主面板只保留 5 个高频控件（权重 / 视场侧重 / 元件补偿器投影 / 中视场子午权重抬升 / 诊断报告），
 //     其余 20+ 个历史/底层参数全部收进可折叠的「高级 / 历史选项」，老 project.json 100% 兼容。
@@ -31,7 +35,7 @@ export default {
   title: '降敏：三阶公差敏感度（松居）',
   summary: '元件偏心 / 倾斜 / 厚度的三阶公差降敏，默认「中视场强化」防中视场下凹与良率曲线偏斜；元件与补偿器全自动识别。权重 0 = 关。',
   category: 'desens',
-  version: '2.0.0',
+  version: '2.1.0',
   defaultOn: false,
   requires: ['desens_common'],
   libs: ['TOLT3DEF.SEQ', 'TOL_T3_DEF.SEQ', 'TOL_T3_SETUP.SEQ', 'TOL_T3_REPORT.SEQ'],
@@ -44,12 +48,13 @@ export default {
     {
       key: 'fw', label: '视场侧重', type: 'select', default: 'mid',
       options: [
-        { value: 'mid', label: '中视场强化（推荐：钟形权重 + L4 防尖峰 + 离轴 ×1.35）' },
+        { value: 'mid', label: '中视场强化（标头/中长焦推荐：0.65H 钟形 + L4 + 离轴 ×1.35）' },
+        { value: 'wide', label: '广角全视场均衡（≥40° 超广角推荐：0.48 实像高宽钟形 + L2，兼顾 F2~F4 与中视场）' },
         { value: 'equal', label: '各视场相同（原版 L2）' },
         { value: 'wtf', label: '跟随镜头 WTF（原版默认）' },
         { value: 'list', label: '逐个视场自填' },
       ],
-      help: '常规 WTF 中心权重高，约 60% 惩罚会打在中心彗差 S2* 上导致中视场（0.44H~0.78H）降敏不够；「中视场强化」把火力压到中视场离轴像散/场曲上并防尖峰',
+      help: '标头/中长焦用「中视场强化」把火力压到 0.44H~0.78H；半视场 ≥40° 超广角受 tanθ 压缩，F2~F4 易在 L4 下梯度失明，推荐选「广角全视场均衡」或逐个视场自填',
     },
     {
       key: 'fwList', label: '各视场的权重', type: 'text', default: '', showIf: { fw: 'list' },
@@ -145,7 +150,7 @@ export default {
   describe(p) {
     const cls = ['偏心', '倾斜', p.wedge ? '楔角' : null, p.roll ? '滚动' : null, p.thk ? '厚度' : null, p.crv ? '曲率' : null].filter(Boolean).join(' / ');
     const spl = { elem: '，按元件拆成多条', entry: '，按条目拆成多条', comp: '，按像差分量拆成多条' }[p.split] ?? '';
-    const fwStr = p.fw === 'mid' ? '，中视场强化' : '';
+    const fwStr = p.fw === 'mid' ? '，中视场强化' : p.fw === 'wide' ? '，广角均衡' : '';
     return `降敏 3：三阶公差敏感度 @TOL_T3（${cls}${p.chr ? '，含倍率色差' : ''}，${p.mode === 'std' ? '标准差' : '求和'}${spl}${p.stat === 'tan' ? '，切向横向像差' : p.pupil === 'round' ? '，圆光瞳' : '，椭圆光瞳'}${fwStr}${p.proj ? '，减掉元件补偿器能补的部分' : ''}${p.midWty ? '，中视场 WTY×1.3' : ''}），权重 ${p.wt}${twoOn(p) ? '，先强后弱分两段' : ''}`;
   },
   emit(p, ctx) {
@@ -173,7 +178,7 @@ export default {
         if (s1 && s2 && s2 !== s1) ax.push({ kind: 'DLT', a: s2 });
         if (ax.length) focNote = ax.map(axialNote).join(' + ') + '（手工指定）';
       } else if (p.focus !== 'image') {
-        ax = axialComps(list);
+        ax = axialComps(list, (w) => ctx.warn(`三阶公差项：${w}`));
         if (ax.length > 2) {
           ctx.warn(`三阶公差项：有 ${ax.length} 个轴向补偿器，厚度类最多按两个算，用了前两个（${ax.slice(0, 2).map(axialNote).join('、')}）。`);
           ax = ax.slice(0, 2);
@@ -184,7 +189,7 @@ export default {
     const [a1, b1] = axPair(ax[0], 0);
     const [a2, b2] = axPair(ax[1], -1);
     const proj = !!p.proj;
-    let ecs = p.skipComp === false && !proj ? [] : elementRanges(list);
+    let ecs = p.skipComp === false && !proj ? [] : elementRanges(list, (w) => ctx.warn(`三阶公差项：${w}`));
     if (ecs.length > 4) {
       ctx.warn('三阶公差项：元件补偿器多于 4 个，只处理前 4 个。');
       ecs = ecs.slice(0, 4);
@@ -192,9 +197,17 @@ export default {
     const sta = p.stat === 'tan' ? 1 : 0;
     const pup = p.pupil !== 'round' || sta ? 1 : 0;
     const isMid = p.fw === 'mid' && pup === 1 && p.mode !== 'std';
+    const isWide = p.fw === 'wide' && pup === 1 && p.mode !== 'std';
     const midWty = !!p.midWty;
 
     if (proj && !ecs.length) ctx.warn('三阶公差项：打开了元件补偿器的三阶投影，但补偿器表和手写的 CMP 行里没有元件补偿器（CMP DSX/DSY/BTX/BTY），这一项不起作用。');
+    const hasDecPen = num(p.wDS, 1) > 0 || num(p.wBT, 1) > 0 || (p.wedge && num(p.wTR, 1) > 0) || (p.roll && num(p.wRL, 1) > 0);
+    if (!proj && num(p.wt, 0) > 0 && hasDecPen) {
+      const multiEcs = ecs.filter((e) => e.b - e.a >= 3);
+      if (multiEcs.length) {
+        ctx.warn(`三阶公差项：检测到跨多面/多元件的组补偿器（${multiEcs.map((e) => `S${e.a}..${e.b}`).join('、')}），未开投影（proj）时不会参与扣除或跳过；注：当元件补偿自由度 ≥2（尤其强非球面超广角）时，纯三阶单色投影可能退化，请结合实光线 @TOL_DT 或报告决定是否开启 proj。`);
+      }
+    }
     if (proj && ecs.length && num(p.wt, 0) > 0) {
       if (isMid && num(p.wt, 0) < 0.006) {
         ctx.warn('三阶公差项：打开元件补偿器投影 + 中视场强化后，返回值约是原版的 0.4 倍；建议权重调到 0.008~0.012，否则惩罚偏轻。');
@@ -227,7 +240,7 @@ export default {
     }
 
     // 降敏用的视场权重
-    let fwm = p.fw === 'mid' ? 3 : p.fw === 'equal' ? 1 : p.fw === 'list' ? 2 : 0;
+    let fwm = p.fw === 'wide' ? 4 : p.fw === 'mid' ? 3 : p.fw === 'equal' ? 1 : p.fw === 'list' ? 2 : 0;
     let fwl = [];
     if (fwm === 2) {
       const toks = String(p.fwList ?? '').split(/[\s,;，、]+/).filter(Boolean);
@@ -327,7 +340,7 @@ export default {
             '^T3_PRJ == 1',
           ]
         : []),
-      '! 降敏用的视场权重：0 = 镜头的 WTF；1 = 各视场相同；2 = 下面逐个视场给的数；3 = 中视场钟形权重（0.65H 峰值）',
+      '! 降敏用的视场权重：0 = 镜头的 WTF；1 = 各视场相同；2 = 下面逐个视场给的数；3 = 中视场钟形权重（0.65H 峰值）；4 = 广角均衡宽钟形（0.48 实像高）',
       `^T3_FWM == ${fwm}`,
       ...(isMid
         ? [
@@ -338,7 +351,7 @@ export default {
         : []),
       ...(midWty
         ? [
-            '! 同步抬升中视场子午权重（AUT 内对 0.42H~0.92H 视场设置 WTY = WTF × t3_mw，不改镜头 WTF；0 = 关）',
+            `! 同步抬升中视场子午权重（AUT 内对实像高 ${isWide ? '0.32~0.92' : '0.42~0.92'} 视场设置 WTY = WTF × t3_mw，不改镜头 WTF；0 = 关）`,
             '^t3_mw == 1.3',
           ]
         : []),
@@ -371,12 +384,13 @@ export default {
       ...(p.crv ? ['   ^TF_TFR == 0'] : []),
       'END IF',
     ];
+    const midLo = isWide ? '0.32' : '0.42';
     const wtyAut = midWty
       ? [
-          '! 同步抬升中视场（0.42H~0.92H）子午权重，压平名义中视场场曲与离轴彗差底座、削减一次项 sB',
+          `! 同步抬升中视场（实像高 ${midLo}~0.92）子午权重，压平名义中视场场曲与离轴彗差底座、削减一次项 sB`,
           'IF (^t3_wt <> 0) AND (^t3_mw > 0) AND (^T3_NF >= 1)',
           '   FOR ^t3_i 1 ^T3_NF',
-          '      IF (^T3_HFA(^t3_i) >= 0.42) AND (^T3_HFA(^t3_i) <= 0.92)',
+          `      IF (^T3_HIM(^t3_i) >= ${midLo}) AND (^T3_HIM(^t3_i) <= 0.92)`,
           '         FOR ^t3_z 1 (NUM Z)',
           '            WTY F^t3_i Z^t3_z ((WTF F^t3_i Z^t3_z) * ^t3_mw)',
           '         END FOR',
@@ -471,7 +485,7 @@ export default {
         ...(sta ? ['GBL NUM ^T3_STA'] : []),
         ...(proj ? ['GBL NUM ^T3_PRJ'] : []),
         ...(isMid ? ['GBL NUM ^T3_AGG ^T3_OFX'] : []),
-        ...(midWty ? ['GBL NUM ^T3_NF ^T3_HFA(25)'] : []),
+        ...(midWty ? ['GBL NUM ^T3_NF ^T3_HIM(25)'] : []),
         ...(p.crv ? ['GBL NUM ^TF_TFR ^TF_W6'] : []),
         ...(spl ? ['GBL NUM ^T3_SPM ^T3_NR ^T3_R(600)', 'LCL STR ^t3_n ^t3_c'] : []),
         ...(two ? ['LCL NUM ^t3_pf ^t3_pc ^t3_w0 ^t3_c0 ^t3_m0 ^t3_s1 ^t3_stg ^ncyc ^mnc'] : []),

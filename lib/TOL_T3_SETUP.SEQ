@@ -37,7 +37,8 @@
 !                                        三阶公式不算别的元件被它补偿掉多少。
 !     ^T3_FWM ^T3_FWL(f)                 视场平均用的视场权重（读走以后清零）：0 = 镜头的 WTF；1 = 各视场相同；
 !                                        2 = 用 ^T3_FWL(f) 里逐个视场给的数（最多 25 个视场，没给的按 0）；
-!                                        3 = 内置中视场钟形权重（0.65H 处峰值 3.0，0H 约 0.32，1.0H 约 0.67；适合中视场强化）。
+!                                        3 = 内置中视场钟形权重（0.65H 处峰值 3.0，0H 约 0.32，1.0H 约 0.67；适合标头/中长焦）；
+!                                        4 = 广角均衡宽钟形（按实像高 ^T3_HIM，0.48 处峰值 2.0，底 0.60；适合 ≥40° 超广角）。
 !     ^T3_AGG ^T3_OFX                    中视场降敏增强（读走以后清零，结果记在 ^T3_AGM ^T3_OXM；仅椭圆光瞳求和模式）：
 !                                        ^T3_AGG：0 = L2 均方根（原版）；1 = L4 Soft-Max（防中视场尖峰）；2 = L6 强 Soft-Max。
 !                                        ^T3_OFX：离轴像差 (S3~, S4~, r3, r4) 相对倍率（<= 0 按 1；推荐 1.35）。
@@ -110,10 +111,10 @@ GBL NUM ^T3_PUP ^T3_PUM ^T3_QT(6) ^T3_QY(6) ^T3_QX(3) ^T3_QL(6) ^T3_AE(10) ^T3_A
 GBL NUM ^T3_PX(25) ^T3_PY(25) ^T3_P0(25)
 GBL NUM ^T3_PRJ ^T3_PJN ^T3_PJK(8) ^T3_PJA(8) ^T3_PJB(8) ^T3_PJY ^T3_PJX
 GBL NUM ^TF_TFR ^TF_W6 ^TF_CL6 ^TF_RS6
-GBL NUM ^T3_AGG ^T3_AGM ^T3_OFX ^T3_OXM ^T3_NF ^T3_FWF(25) ^T3_HFA(25) ^T3_VF(25)
+GBL NUM ^T3_AGG ^T3_AGM ^T3_OFX ^T3_OXM ^T3_NF ^T3_FWF(25) ^T3_HFA(25) ^T3_HIM(25) ^T3_VF(25)
 GBL NUM ^T3_QYF(25,6) ^T3_QXF(25,3) ^T3_GAF(25,15) ^T3_GD0(4)
-LCL NUM ^gf(40) ^ge(40) ^i ^j ^k ^g ^is ^ie ^ns ^nl ^np ^s1 ^s2 ^flat ^val ^z ^m ^ka ^kb ^kk ^skd ^skt
-LCL NUM ^f ^nf ^w ^sw ^hf ^sg ^ymx ^yv ^inf ^qa ^qb ^qq ^saa ^sab ^sbb ^saq ^sbq ^sqq
+LCL NUM ^gf(40) ^ge(40) ^em(4) ^i ^j ^k ^g ^is ^ie ^ns ^nl ^np ^s1 ^s2 ^flat ^val ^z ^m ^ka ^kb ^kk ^skd ^skt
+LCL NUM ^f ^nf ^w ^sw ^hf ^sg ^ymx ^yv ^yimx ^uhim ^yanmx ^yanv ^inf ^qa ^qb ^qq ^saa ^sab ^sbb ^saq ^sbq ^sqq
 LCL NUM ^p ^wl ^sl ^swt ^gid ^ndt ^nt5 ^ncv ^nov
 LCL NUM ^ust ^urr ^usx ^usy ^uy0 ^usw ^ueq ^uq ^ui ^uj ^ux ^uy ^ur2 ^ut ^uu ^uang ^uhf ^uw ^uk ^un
 LCL NUM ^uqa(36) ^uqb(36) ^uqw(36) ^ugv(10) ^ugm(10,10) ^ug1(10) ^ugb(10) ^uga(10) ^ugs(10,10)
@@ -191,6 +192,10 @@ END IF
 ! ---------------------------------------------------------------- 条目表
 ! KIND: 1 = 组偏心   2 = 组倾斜   3 = 单面楔角   4 = 胶合滚动   5 = 厚度
 ^np == 0
+^nov == 0
+FOR ^m 1 4
+   ^em(^m) == 0
+END FOR
 FOR ^g 1 ^T3_NG
    ^is == ^T3_GA(^g)
    ^ie == ^T3_GB(^g)
@@ -204,6 +209,7 @@ FOR ^g 1 ^T3_NG
       END IF
       FOR ^m 1 ^TF_NEC
          IF (^TF_EA(^m) = ^is) AND (^TF_EB(^m) = ^ie)
+            ^em(^m) == 1
             IF ^TF_ED(^m) <> 0
                ^skd == 1
             END IF
@@ -214,44 +220,60 @@ FOR ^g 1 ^T3_NG
       END FOR
       ^ge(^g) == ^skd + 2 * ^skt
       IF (^TF_TDS <> 0) AND (^skd = 0)
-         ^np == ^np + 1
-         ^TF_KIND(^np) == 1
-         ^TF_SA(^np) == ^is
-         ^TF_SB(^np) == ^ie
-         ^TF_VAL(^np) == ^TF_TDS
+         IF ^np < 150
+            ^np == ^np + 1
+            ^TF_KIND(^np) == 1
+            ^TF_SA(^np) == ^is
+            ^TF_SB(^np) == ^ie
+            ^TF_VAL(^np) == ^TF_TDS
+         ELS
+            ^nov == ^nov + 1
+         END IF
       END IF
       IF (^TF_TBT <> 0) AND (^skt = 0)
-         ^np == ^np + 1
-         ^TF_KIND(^np) == 2
-         ^TF_SA(^np) == ^is
-         ^TF_SB(^np) == ^ie
-         ^TF_VAL(^np) == ^TF_TBT
+         IF ^np < 150
+            ^np == ^np + 1
+            ^TF_KIND(^np) == 2
+            ^TF_SA(^np) == ^is
+            ^TF_SB(^np) == ^ie
+            ^TF_VAL(^np) == ^TF_TBT
+         ELS
+            ^nov == ^nov + 1
+         END IF
       END IF
       IF ^TF_TTIR <> 0
          FOR ^k ^is ^ie
-            ^np == ^np + 1
-            ^TF_KIND(^np) == 3
-            ^TF_SA(^np) == ^k
-            ^TF_SB(^np) == ^k
-            ! 楔角在这里就换成倾角 [rad] 存成负数（函数里负数 = 直接给倾角），优化过程中不再读 MAP：
-            ! (MAP Sk) 这个数据库项很贵，每次调用读 20 多次会占掉函数一大半时间
-            ^val == ^TF_TTIR
-            IF ^TF_TTIR > 0
-               ^val == 0
-               IF (MAP S^k Z^z) > 0
-                  ^val == -^TF_TTIR / (2 * (MAP S^k Z^z))
+            IF ^np < 150
+               ^np == ^np + 1
+               ^TF_KIND(^np) == 3
+               ^TF_SA(^np) == ^k
+               ^TF_SB(^np) == ^k
+               ! 楔角在这里就换成倾角 [rad] 存成负数（函数里负数 = 直接给倾角），优化过程中不再读 MAP：
+               ! (MAP Sk) 这个数据库项很贵，每次调用读 20 多次会占掉函数一大半时间
+               ^val == ^TF_TTIR
+               IF ^TF_TTIR > 0
+                  ^val == 0
+                  IF (MAP S^k Z^z) > 0
+                     ^val == -^TF_TTIR / (2 * (MAP S^k Z^z))
+                  END IF
                END IF
+               ^TF_VAL(^np) == ^val
+            ELS
+               ^nov == ^nov + 1
             END IF
-            ^TF_VAL(^np) == ^val
          END FOR
       END IF
       IF ^TF_TRL <> 0
          FOR ^k ^is+1 ^ie-1
-            ^np == ^np + 1
-            ^TF_KIND(^np) == 4
-            ^TF_SA(^np) == ^is
-            ^TF_SB(^np) == ^k
-            ^TF_VAL(^np) == ^TF_TRL
+            IF ^np < 150
+               ^np == ^np + 1
+               ^TF_KIND(^np) == 4
+               ^TF_SA(^np) == ^is
+               ^TF_SB(^np) == ^k
+               ^TF_VAL(^np) == ^TF_TRL
+            ELS
+               ^nov == ^nov + 1
+            END IF
          END FOR
       END IF
    END IF
@@ -262,16 +284,19 @@ FOR ^i ^s1 ^s2
       ^val == ^TF_TGL
    END IF
    IF ^val <> 0
-      ^np == ^np + 1
-      ^TF_KIND(^np) == 5
-      ^TF_SA(^np) == ^i
-      ^TF_SB(^np) == ^i
-      ^TF_VAL(^np) == ^val
+      IF ^np < 150
+         ^np == ^np + 1
+         ^TF_KIND(^np) == 5
+         ^TF_SA(^np) == ^i
+         ^TF_SB(^np) == ^i
+         ^TF_VAL(^np) == ^val
+      ELS
+         ^nov == ^nov + 1
+      END IF
    END IF
 END FOR
 ! 曲率类（KIND 6）：每个折射面 1 条
 ^ncv == 0
-^nov == 0
 IF ^TF_TFR <> 0
    FOR ^i ^s1 ^s2
       ^k == ^i - 1
@@ -300,13 +325,9 @@ IF ^TF_TFR <> 0
          END IF
       END IF
    END FOR
-   IF ^nov > 0
-      WRI Q"TOL_T3 WARNING: the entry table is full (150) - 'd' curvature entries are left out." ^nov
-   END IF
 END IF
-IF ^np > 150
-   WRI Q"TOL_T3 WARNING: '3d' entries, only the first 150 are used." ^np
-   ^np == 150
+IF ^nov > 0
+   WRI Q"TOL_T3 WARNING: the entry table is full (150) - 'd' entries are left out." ^nov
 END IF
 ^TF_NP == ^np
 
@@ -394,6 +415,13 @@ IF ^TF_XN = 2
       ^TF_XN == 1
    END IF
 END IF
+IF ^T3_PRJ <> 1
+   FOR ^m 1 ^TF_NEC
+      IF ^em(^m) = 0
+         WRI Q"TOL_T3 note: element compensator S'2d'..'2d' spans multiple elements (or does not match one element) - NOT used when ^T3_PRJ = 0." ^TF_EA(^m) ^TF_EB(^m)
+      END IF
+   END FOR
+END IF
 ^TF_FOCS == 0
 ^TF_FOCB == 0
 ^TF_FOC2 == 0
@@ -424,14 +452,46 @@ IF (THI S0 Z^z) > 1.0E9
    ^inf == 1
 END IF
 ^ymx == 0
+^yimx == 0
+^yanmx == 0
 FOR ^f 1 ^nf
    IF ^inf = 1
-      ^yv == ABSF(TANF((YAN F^f Z^z) * 3.14159265358979 / 180))
+      ^yanv == ABSF((YAN F^f Z^z))
+      IF ^yanv > ^yanmx
+         ^yanmx == ^yanv
+      END IF
+      ^yv == ABSF(TANF(^yanv * 3.14159265358979 / 180))
    ELS
       ^yv == ABSF((YRI F^f Z^z))
    END IF
    IF ^yv > ^ymx
       ^ymx == ^yv
+   END IF
+   ^ut == ABSF((Y R1 F^f SI Z^z))
+   IF ^ut > ^yimx
+      ^yimx == ^ut
+   END IF
+END FOR
+^T3_NF == ^nf
+IF ^T3_NF > 25
+   ^T3_NF == 25
+END IF
+! 无条件填充近轴归一化视场 ^T3_HFA 与真实像高比 ^T3_HIM（圆/椭圆光瞳及 midWty 均可用）
+FOR ^f 1 ^T3_NF
+   IF ^inf = 1
+      ^yv == ABSF(TANF((YAN F^f Z^z) * 3.14159265358979 / 180))
+   ELS
+      ^yv == ABSF((YRI F^f Z^z))
+   END IF
+   ^hf == 0
+   IF ^ymx > 0
+      ^hf == ^yv / ^ymx
+   END IF
+   ^T3_HFA(^f) == ^hf
+   IF ^yimx > 1.0E-9
+      ^T3_HIM(^f) == ABSF((Y R1 F^f SI Z^z)) / ^yimx
+   ELS
+      ^T3_HIM(^f) == ^hf
    END IF
 END FOR
 ^sw == 0
@@ -472,6 +532,15 @@ FOR ^f 1 ^nf
       ^ubd == (^hf - 0.65) / 0.28
       ^ubd == 1 + ^ubd * ^ubd
       ^w == 0.25 + 2.75 / (^ubd * ^ubd)
+   END IF
+   IF ^T3_FWM = 4
+      ^uhim == ^hf
+      IF ^yimx > 1.0E-9
+         ^uhim == ABSF((Y R1 F^f SI Z^z)) / ^yimx
+      END IF
+      ^ubd == (^uhim - 0.48) / 0.38
+      ^ubd == 1 + ^ubd * ^ubd
+      ^w == 0.60 + 1.40 / (^ubd * ^ubd)
    END IF
    ^sw == ^sw + ^w
    ^T3_S2 == ^T3_S2 + ^w * ^sg * ^sg
@@ -596,6 +665,15 @@ IF ^T3_PUM = 1
          ^ubd == 1 + ^ubd * ^ubd
          ^uw == 0.25 + 2.75 / (^ubd * ^ubd)
       END IF
+      IF ^T3_FWM = 4
+         ^uhim == ^uhf
+         IF ^yimx > 1.0E-9
+            ^uhim == ABSF((Y R1 F^f SI Z^z)) / ^yimx
+         END IF
+         ^ubd == (^uhim - 0.48) / 0.38
+         ^ubd == 1 + ^ubd * ^ubd
+         ^uw == 0.60 + 1.40 / (^ubd * ^ubd)
+      END IF
       ^usw == ^usw + ^uw
    END FOR
    ^ueq == 0
@@ -646,6 +724,15 @@ IF ^T3_PUM = 1
          ^ubd == (^uhf - 0.65) / 0.28
          ^ubd == 1 + ^ubd * ^ubd
          ^uw == 0.25 + 2.75 / (^ubd * ^ubd)
+      END IF
+      IF ^T3_FWM = 4
+         ^uhim == ^uhf
+         IF ^yimx > 1.0E-9
+            ^uhim == ABSF((Y R1 F^f SI Z^z)) / ^yimx
+         END IF
+         ^ubd == (^uhim - 0.48) / 0.38
+         ^ubd == 1 + ^ubd * ^ubd
+         ^uw == 0.60 + 1.40 / (^ubd * ^ubd)
       END IF
       IF ^ueq = 1
          ^uw == 1
@@ -1013,10 +1100,10 @@ END IF
 ^T3_SPM == 0
 ^T3_NR == 0
 IF (^T3_SPL >= 1) AND (^T3_SPL <= 3)
-   IF (^TF_MODE = 1) AND (^T3_AGM = 0)
+   IF (^TF_MODE = 1) AND (^T3_AGM = 0) AND (ABSF(^T3_OXM - 1) <= 1.0E-6)
       ^T3_SPM == ^T3_SPL
    ELS
-      WRI "TOL_T3: splitting into several residuals only works with L2 sum statistic - not split."
+      WRI "TOL_T3: splitting into several residuals only works with L2 sum statistic (w_offax = 1) - not split."
    END IF
 END IF
 IF (^T3_SPM = 3) AND (^T3_PJN > 0)
@@ -1125,8 +1212,14 @@ IF ^T3_FWM = 2
 END IF
 IF ^T3_FWM = 3
    WRI "   field weights of the penalty: mid-field bell (peak at 0.65H)"
+   IF (^inf = 1) AND (^yanmx >= 40)
+      WRI Q"   TOL_T3 note: wide-angle lens (max YAN = '2.1d' deg) - mid-field bell/L4 concentrates gradient on outer fields; consider fw='wide' (^T3_FWM == 4) or ^T3_FWL." ^yanmx
+   END IF
 END IF
-IF (^T3_FWM <> 1) AND (^T3_FWM <> 2) AND (^T3_FWM <> 3)
+IF ^T3_FWM = 4
+   WRI "   field weights of the penalty: wide-angle balanced bell (peak at 0.48 H_img)"
+END IF
+IF (^T3_FWM <> 1) AND (^T3_FWM <> 2) AND (^T3_FWM <> 3) AND (^T3_FWM <> 4)
    WRI "   field weights of the penalty: lens WTF"
 END IF
 IF (^T3_AGM > 0) OR (ABSF(^T3_OXM - 1) > 1.0E-6)

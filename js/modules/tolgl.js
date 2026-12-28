@@ -88,7 +88,7 @@ export default {
     } else if (p.focus !== 'image') {
       const cl = compList(ctx);
       reportBadComps(ctx, cl.bad, '材料公差项');
-      ax = axialComps(cl.list);
+      ax = axialComps(cl.list, (w) => ctx.warn(`材料公差项：${w}`));
       if (ax.length > 2) {
         ctx.warn(`材料公差项：有 ${ax.length} 个轴向补偿器，最多按两个算，用了前两个（${ax.slice(0, 2).map(axialNote).join('、')}）。`);
         ax = ax.slice(0, 2);

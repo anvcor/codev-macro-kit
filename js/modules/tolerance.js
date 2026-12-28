@@ -54,8 +54,9 @@ export default {
     },
   ],
   emit(p, ctx) {
-    const { list, bad } = compList(ctx);
+    const { list, bad, warns } = compList(ctx);
     for (const b of bad) ctx.error(`公差宏：手写补偿器这一行看不懂："${b}"。写成 CMP DSZ S3..4、CMP DLT S13 这样（类型 3 个字母 + 面）。`);
+    for (const w of warns || []) ctx.warn(`公差宏：${w}`);
     const comps = list.map((e) => e.text);
     if (!comps.length) ctx.warn('公差宏：没有补偿器（补偿器表是空的，也没有手写），TOR 将不带补偿器。');
     const perSurf = p.tirMode === 'surf';

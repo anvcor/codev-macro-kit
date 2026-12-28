@@ -22,7 +22,7 @@ GBL NUM ^T3_H2 ^T3_CF ^T3_FORM ^T3_CM(150)
 GBL NUM ^T3_CHO ^T3_CH(150) ^T3_SPM ^T3_NR
 GBL NUM ^T3_STM ^T3_KMT
 GBL NUM ^T3_PJN ^T3_PJY ^T3_PJX ^TF_W6 ^TF_CL6 ^TF_RS6
-GBL NUM ^T3_PUM ^T3_AGM ^T3_OXM ^T3_NF ^T3_HFA(25) ^T3_FWF(25) ^T3_VF(25)
+GBL NUM ^T3_PUM ^T3_AGM ^T3_OXM ^T3_NF ^T3_HFA(25) ^T3_HIM(25) ^T3_FWF(25) ^T3_VF(25)
 LCL NUM ^k ^v ^m ^f ^cen ^mmax ^mf ^rat
 LCL STR ^kn
 
@@ -96,13 +96,13 @@ FOR ^k 1 ^TF_NP
 END FOR
 IF (^T3_PUM = 1) AND (^TF_MODE = 1) AND (^T3_NF >= 1)
    WRI Q"   per-field weighted sensitivity T3(H) [waves]  (agg = '1d', w_offax = '1.2d'):" ^T3_AGM ^T3_OXM
-   WRI "   fld    rel H    weight   T3(H)"
+   WRI "   fld    H_tan    H_img    weight   T3(H)"
    ^cen == ^T3_VF(1)
    ^mmax == 0
    ^mf == 1
    FOR ^f 1 ^T3_NF
-      WRI Q"    '2d'    '1.3d'    '1.4d'   '1.4d'" ^f ^T3_HFA(^f) ^T3_FWF(^f) ^T3_VF(^f)
-      IF (^T3_HFA(^f) >= 0.40) AND (^T3_HFA(^f) <= 0.85)
+      WRI Q"    '2d'    '1.3d'    '1.3d'    '1.4d'   '1.4d'" ^f ^T3_HFA(^f) ^T3_HIM(^f) ^T3_FWF(^f) ^T3_VF(^f)
+      IF (^T3_HIM(^f) >= 0.40) AND (^T3_HIM(^f) <= 0.85)
          IF ^T3_VF(^f) > ^mmax
             ^mmax == ^T3_VF(^f)
             ^mf == ^f

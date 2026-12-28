@@ -144,7 +144,7 @@ FCT @TOL_T3(NUM ^mode)
     NUM ^xc1(2) ^xc2(2) ^xc3(2) ^xc4(2) ^xcg(2) ^xia(2) ^xib(2)
     NUM ^m ^nc ^pv ^ot ^two ^xd1 ^xd2 ^xd3 ^xd4 ^xa1 ^xa2 ^xa3 ^xa4 ^xdd ^xb ^xbt ^kf1 ^kf2 ^ia ^ib
     NUM ^nn ^st ^rss ^tot ^res
-    NUM ^pfn ^agm ^oxm ^qay(6) ^qax(3) ^qab(15) ^qch ^wwk ^ry1 ^ry2 ^ry3 ^rx1 ^rx2 ^r3e ^r4e ^d0 ^f ^vf ^lps
+    NUM ^pfn ^agm ^oxm ^qay(6) ^qax(3) ^qab(15) ^qchy ^qchx ^rc(8) ^wwk ^ry1 ^ry2 ^ry3 ^rx1 ^rx2 ^r3e ^r4e ^d0 ^f ^vf ^lps
 
     ^nl == (NUM S) - 1
     ^np == ^TF_NP
@@ -210,7 +210,8 @@ FCT @TOL_T3(NUM ^mode)
     ^pfn == 0
     IF (^pum = 1) AND (^TF_MODE = 1) AND (^T3_NF >= 1) AND ((^agm > 0) OR (ABSF(^oxm - 1) > 1.0E-6) OR (^dg = 1))
         ^pfn == 1
-        ^qch == 0
+        ^qchy == 0
+        ^qchx == 0
         FOR ^j 1 6
             ^qay(^j) == 0
         END FOR
@@ -839,6 +840,12 @@ FCT @TOL_T3(NUM ^mode)
                         ^ry1 == ^s2
                         ^ry2 == ^s3
                         ^ry3 == ^s4
+                        IF ^chr = 1
+                            FOR ^iw 1 ^nw
+                                ^j1 == 3 + ^iw
+                                ^rc(^iw) == ^bv(^j1)
+                            END FOR
+                        END IF
                         ^nn == ^pn(1)
                         FOR ^im 1 ^nn
                             ^dot == ^s2 * ^pd(^im,1) + ^s3 * ^pd(^im,2) + ^s4 * ^pd(^im,3)
@@ -851,7 +858,20 @@ FCT @TOL_T3(NUM ^mode)
                             ^ry1 == ^ry1 - ^dot * ^pu(^im,1)
                             ^ry2 == ^ry2 - ^dot * ^pu(^im,2)
                             ^ry3 == ^ry3 - ^dot * ^pu(^im,3)
+                            IF ^chr = 1
+                                FOR ^iw 1 ^nw
+                                    ^j1 == 3 + ^iw
+                                    ^rc(^iw) == ^rc(^iw) - ^dot * ^pu(^im,^j1)
+                                END FOR
+                            END IF
                         END FOR
+                        IF ^chr = 1
+                            ^ct == 0
+                            FOR ^iw 1 ^nw
+                                ^ct == ^ct + ^rc(^iw) * ^rc(^iw)
+                            END FOR
+                            ^qchy == ^qchy + ^wwk * ^chf * ^ct
+                        END IF
                         ^ry2 == ^oxm * ^ry2
                         ^ry3 == ^oxm * ^ry3
                         ^qay(1) == ^qay(1) + ^wwk * ^ry1 * ^ry1
@@ -862,6 +882,12 @@ FCT @TOL_T3(NUM ^mode)
                         ^qay(6) == ^qay(6) + ^wwk * ^ry2 * ^ry3
                         ^rx1 == ^s2
                         ^rx2 == ^s3
+                        IF ^chr = 1
+                            FOR ^iw 1 ^nw
+                                ^j1 == 3 + ^iw
+                                ^rc(^iw) == ^bv(^j1)
+                            END FOR
+                        END IF
                         ^nn == ^pn(2)
                         FOR ^im 1 ^nn
                             ^iq == 8 + ^im
@@ -874,7 +900,20 @@ FCT @TOL_T3(NUM ^mode)
                             END IF
                             ^rx1 == ^rx1 - ^dot * ^pu(^iq,1)
                             ^rx2 == ^rx2 - ^dot * ^pu(^iq,2)
+                            IF ^chr = 1
+                                FOR ^iw 1 ^nw
+                                    ^j1 == 3 + ^iw
+                                    ^rc(^iw) == ^rc(^iw) - ^dot * ^pu(^iq,^j1)
+                                END FOR
+                            END IF
                         END FOR
+                        IF ^chr = 1
+                            ^ct == 0
+                            FOR ^iw 1 ^nw
+                                ^ct == ^ct + ^rc(^iw) * ^rc(^iw)
+                            END FOR
+                            ^qchx == ^qchx + ^wwk * ^chf * ^ct
+                        END IF
                         ^rx2 == ^oxm * ^rx2
                         ^qax(1) == ^qax(1) + ^wwk * ^rx1 * ^rx1
                         ^qax(2) == ^qax(2) + ^wwk * ^rx2 * ^rx2
@@ -907,7 +946,8 @@ FCT @TOL_T3(NUM ^mode)
                         ^qax(2) == ^qax(2) + ^wwk * ^ry2 * ^ry2
                         ^qax(3) == ^qax(3) + ^wwk * ^s2 * ^ry2
                         IF ^chr = 1
-                            ^qch == ^qch + ^wwk * ^cc
+                            ^qchy == ^qchy + ^wwk * ^cc
+                            ^qchx == ^qchx + ^wwk * ^cc
                         END IF
                     END IF
                     IF ^dg = 1
@@ -1149,11 +1189,11 @@ FCT @TOL_T3(NUM ^mode)
             ^vf == ^vf + ^T3_GAF(^f,1)*^qab(1) + ^T3_GAF(^f,2)*^qab(2) + ^T3_GAF(^f,3)*^qab(3) + ^T3_GAF(^f,4)*^qab(4) + ^T3_GAF(^f,5)*^qab(5)
             ^vf == ^vf + ^T3_GAF(^f,6)*^qab(6) + ^T3_GAF(^f,7)*^qab(7) + ^T3_GAF(^f,8)*^qab(8) + ^T3_GAF(^f,9)*^qab(9) + ^T3_GAF(^f,10)*^qab(10)
             ^vf == ^vf + ^T3_GAF(^f,11)*^qab(11) + ^T3_GAF(^f,12)*^qab(12) + ^T3_GAF(^f,13)*^qab(13) + ^T3_GAF(^f,14)*^qab(14) + ^T3_GAF(^f,15)*^qab(15)
-            IF (^chr = 1) AND (^pjn = 0)
+            IF ^chr = 1
                 IF ^T3_STM = 1
-                    ^vf == ^vf + ^qch * 4 / 12
+                    ^vf == ^vf + ^qchy * 4 / 12
                 ELS
-                    ^vf == ^vf + ^qch * (^T3_PX(^f)*^T3_PX(^f) + ^T3_PY(^f)*^T3_PY(^f))
+                    ^vf == ^vf + ^qchy * ^T3_PY(^f) * ^T3_PY(^f) + ^qchx * ^T3_PX(^f) * ^T3_PX(^f)
                 END IF
             END IF
             IF ^vf < 0

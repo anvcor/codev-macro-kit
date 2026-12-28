@@ -55,6 +55,14 @@ for (const c of CASES.filter((c) => c.id.includes(filter))) {
       }
     }
   }
+  // expectWarns: [[文字, 应有/不应有], ...] —— 检查生成过程中的提示/警告
+  for (const [needle, want] of c.expectWarns || []) {
+    const has = r.warnings.some((w) => w.includes(needle));
+    if (has !== want) {
+      bad++;
+      console.log(`     FAIL 期望提示里${want ? '有' : '没有'}：${needle}`);
+    }
+  }
 }
 // 网页界面按 js/app.js 里写死的 LIB_FILES 清单去取 lib/ 的文件（GitHub Pages 没有目录列表）：
 // lib/ 里有、清单里没有的文件，Node 这边能生成，浏览器里会报"函数库文件没找到"。
